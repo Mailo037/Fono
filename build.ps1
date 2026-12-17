@@ -1,0 +1,66 @@
+param([switch]$Test, [switch]$Preview, [switch]$Installer)
+$ErrorActionPreference = 'Stop'
+Push-Location $PSScriptRoot
+$previous = @{}
+foreach ($key in 'PATH','RUSTUP_HOME','RUSTUP_TOOLCHAIN','CARGO_TARGET_DIR','RUSTC_WRAPPER','CARGO_ENCODED_RUSTFLAGS') {
+    $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+}
+try {
+    $env:PATH = "$HOME\.cargo\bin;$env:PATH"
+    $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target'
+    $env:RUSTUP_HOME = Join-Path $env:CARGO_TARGET_DIR 'rustup'
+    $env:RUSTUP_TOOLCHAIN = '1.100.1-x86_64-pc-windows-msvc'
+    # GPUI exceeds the Windows command line limit through sccache.
+    [Environment]::SetEnvironmentVariable('RUSTC_WRAPPER','','Process')
+    $compiler = Join-Path $env:RUSTUP_HOME "toolchains\$env:RUSTUP_TOOLCHAIN\bin\rustc.exe"
+    if (!(Test-Path -LiteralPath $compiler)) {
+        if ((Get-Item -LiteralPath $PSScriptRoot).PSDrive.Free -lt 12GB) {
+            throw 'Für den lokalen Build werden 12 GiB freier Platz empfohlen.'
+        }
+        rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
+        if ($LASTEXITCODE) {throw 'Lokales Rust-Setup fehlgeschlagen.'}
+    }
+    if ($Installer) {
+        $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=FonoBuild"
+        cargo build --release --locked -j 6
+    } else {
+        cargo build --locked -j 3
+    }
+    if ($LASTEXITCODE) {throw 'Build fehlgeschlagen.'}
+    if ($Test) {
+        cargo test --locked -j 3
+        if ($LASTEXITCODE) {throw 'Tests fehlgeschlagen.'}
+        cargo test --locked -j 3 --manifest-path direct\Cargo.toml --target-dir target\direct
+        if ($LASTEXITCODE) {throw 'Effekttest fehlgeschlagen.'}
+    }
+    if ($Preview -or $Installer) {
+        cargo rustc --locked -j 3 --release --lib --crate-type cdylib --manifest-path Direct\Cargo.toml --target-dir target\direct -- -C target-feature=+crt-static
+        if ($LASTEXITCODE) {throw 'Mikrofoneffekt nicht gebaut.'}
+        $stage = if ($Installer) { 'target\package\Direct' } else { 'target\debug\Direct' }
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        $dll = Join-Path $stage 'FonoDirect.dll'
+        Copy-Item -LiteralPath 'target\direct\release\fono_direct.dll' -Destination $dll -Force
+        $sha=(Get-FileHash -LiteralPath $dll).Hash
+        $setup=(Get-Content 'Direct\setup.ps1' -Raw) -replace '[A-F0-9]{64}',$sha
+        Set-Content -LiteralPath (Join-Path $stage 'setup.ps1') -Value $setup -Encoding utf8BOM -NoNewline
+        if ($Installer) {
+            $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "$([Environment]::GetFolderPath('ProgramFilesX86'))\Inno Setup 6\ISCC.exe") |
+                Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (!$iscc) {throw 'Inno Setup 6 fehlt.'}
+            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+            & $iscc /Q "/DVersion=$version" installer\Fono.iss
+            if ($LASTEXITCODE) {throw 'Installer nicht gebaut.'}
+            $name = "Fono-$version-Setup-x64.exe"
+            $hash = (Get-FileHash -LiteralPath "dist\$name").Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content -LiteralPath "dist\$name.sha256" -Encoding ascii
+        } else {
+            Copy-Item -LiteralPath 'Direct\install.ps1','Direct\configure.ps1' -Destination $stage -Force
+            Start-Process -FilePath (Join-Path $PSScriptRoot 'target\debug\fono.exe')
+        }
+    }
+} finally {
+    foreach ($key in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')
+    }
+    Pop-Location
+}

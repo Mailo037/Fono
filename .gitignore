@@ -1,0 +1,15 @@
+/Clips/
+/dist/
+/docs/TESTS.md
+/docs/**/*.png
+/docs/*.png
+*.pfx
+*.pem
+.env*
+*.tmp
+/target/
+/preview/
+*.log
+/Fono.exe
+/fono.json
+/Direct/FonoDirect.dll

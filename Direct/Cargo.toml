@@ -1,0 +1,21 @@
+[package]
+name = "fono_direct"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "fono_direct"
+path = "plugin.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+debug = 0
+
+[profile.dev]
+opt-level = 1
