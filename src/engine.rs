@@ -11,7 +11,7 @@ use cpal::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
 };
 
 type Fault = Arc<AtomicBool>;
@@ -169,6 +169,7 @@ where
 pub struct Preview {
     _stream: Stream,
     done: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
     fault: Fault,
 }
 
@@ -180,6 +181,8 @@ impl Preview {
         let gain = settings.clip_gain as f32 / 100.;
         let done = Arc::new(AtomicBool::new(false));
         let flag = done.clone();
+        let progress = Arc::new(AtomicU32::new(0));
+        let cursor = progress.clone();
         let fault = Fault::default();
         let mut pos = 0.;
         let stream = output(
@@ -197,14 +200,20 @@ impl Preview {
                         }
                     };
                 }
+                cursor.store(clip.progress(pos).to_bits(), Relaxed);
             },
             fault.clone(),
         )?;
         Ok(Self {
             _stream: stream,
             done,
+            progress,
             fault,
         })
+    }
+
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Relaxed))
     }
 
     pub fn finished(&self) -> bool {

@@ -5,7 +5,7 @@ macro_rules! glyphs {
         #[derive(Clone,Copy)]
         pub enum Glyph { $($name),+ }
 
-        pub fn icon(glyph:Glyph, side:f32, color:u32) -> impl IntoElement {
+        pub fn icon(glyph:Glyph, side:f32, color:u32) -> gpui::Svg {
             let data = match glyph {
                 $(Glyph::$name => concat!(
                     r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="black" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"#,
@@ -18,6 +18,8 @@ macro_rules! glyphs {
 
 glyphs! {
     Mark = r#"<path stroke-width="2.9" d="M3 11v3m4.5-7v11M12 3v18m4.5-14v10M21 10v3"/>"#,
+    Help = r#"<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 12.7 12 14m0 3h.01"/>"#,
+    Info = r#"<circle cx="12" cy="12" r="9"/><path d="M12 7h.01M11 11h1v6m-1 0h2"/>"#,
     Min = r#"<path d="M5 12h14"/>"#,
     Max = r#"<rect x="5" y="5" width="14" height="14" rx="1"/>"#,
     Restore = r#"<rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 5V4h12v12h-1"/>"#,
@@ -31,6 +33,7 @@ glyphs! {
     Reload = r#"<path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 14.8-1L20 10M4 14l.6 2a8 8 0 0 0 14.8-1"/>"#,
     Speaker = r#"<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>"#,
     Plus = r#"<path d="M5 12h14M12 5v14"/>"#,
+    Spinner = r#"<path stroke-width="3" d="M12 3a9 9 0 1 1-9 9"/>"#,
     Play = r#"<path d="M7.5 5.8a1 1 0 0 1 1.5-.9l10 6.2a1 1 0 0 1 0 1.8L9 19.1a1 1 0 0 1-1.5-.9z" fill="black"/>"#,
     Stop = r#"<rect x="5" y="5" width="14" height="14" rx="2" fill="black"/>"#,
     Power = r#"<path d="M12 3v9M7 5.8a8.3 8.3 0 1 0 10 0"/>"#,
@@ -38,10 +41,12 @@ glyphs! {
     Remove = r#"<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12h8"/>"#,
     Trash = r#"<path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>"#,
     Next = r#"<path d="M9 6l6 6-6 6"/>"#,
+    List = r#"<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>"#,
     Board = r#"<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>"#,
     Voice = r#"<path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4"/>"#,
     Sparkle = r#"<path d="M11 3l1.9 4.9L18 10l-5.1 2.1L11 17l-1.9-4.9L4 10l5.1-2.1z"/><path d="M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"/>"#,
     Gate = r#"<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>"#,
+    Sliders = r#"<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>"#,
     Filter = r#"<path d="M3 19c5 0 5-13 10-13h8"/><path d="M3 4v16h18" stroke-opacity=".45"/>"#,
     Compress = r#"<path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16"/>"#,
     Market = r#"<path d="M5.2 8h13.6a1 1 0 0 1 1 1.1l-1 10a1 1 0 0 1-1 .9H6.2a1 1 0 0 1-1-.9l-1-10a1 1 0 0 1 1-1.1z"/><path d="M9 8V7a3 3 0 0 1 6 0v1"/>"#,

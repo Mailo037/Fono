@@ -1,49 +1,49 @@
-# Fono
+# Fono im Alltag
 
-Starte Fono über das Startmenü. Wenn du im Installer den Autostart auswählst, startet Fono bei der Windows-Anmeldung minimiert. Mit einem Doppelklick auf **Fono.exe** holst du das Fenster zurück.
+[Erste Einrichtung und Fehlersuche](SETUP.md) · [Updates](docs/UPDATES.md)
 
-## Direkt über dein Mikrofon
+## Was hören die anderen?
 
-Für den Direktmodus muss Equalizer APO separat eingerichtet sein. Fono überschreibt keine fremden Filterkonfigurationen.
+| Aktion | Wirkung |
+| --- | --- |
+| **Mithören** | Du hörst deine Stimme auf dem gewählten Kopfhörer. Das ändert den laufenden Mix für andere nicht. |
+| **Soundboard** | Bei aktivem Mix geht der Clip in den gewählten Audioweg. Bei gestopptem Mix hörst nur du ihn. |
+| **Marktplatz** | Vorhören läuft immer nur auf deinem Kopfhörer. |
+| **Mikrofon ausschalten** | Schaltet deine Stimme im aktiven Mix stumm. Clips laufen weiter. |
+| **Mix stoppen** | Beendet die Zumischung. Im Direktmodus hören andere Apps wieder das Originalmikrofon. |
 
-1. Oben das Mikrofon wählen. In der Zeile **Discord** die Option **Wie Mikrofon** auswählen. Fono zeigt jetzt in beiden Zeilen denselben Namen.
-2. Falls **Einrichten** erscheint, anklicken und die Windows-Abfrage für PowerShell bestätigen. Der Knopf installiert den lokalen Effekt Fono Direct für Equalizer APO. Er öffnet bei Bedarf die Geräteauswahl.
-3. Im **Device Selector** unter **Aufnahmegeräte** nur die gewünschten physischen Mikrofone anhaken. Wiedergabegeräte und virtuelle Kabel frei lassen. Mit **OK** bestätigen, den Gerätetest abwarten und die Fenster mit **OK** schließen. Der Ton kann kurz aussetzen. Einen angebotenen PC-Neustart ablehnen.
-4. Bei **Live · Direkt** ist der Effekt mit Fono verbunden. In Discord unter **Sprach- und Videochat → Eingabegerät** dasselbe Mikrofon wählen. Die Windows-Standardgeräte bleiben unverändert. Beim Wechsel zu einem anderen Mikrofon muss auch in Discord dieses Gerät ausgewählt sein.
+Für eine sichere Stummschaltung schalte das Mikrofon am Gerät oder in der Ziel-App aus. Um alle Audiowege freizugeben, beende auch das Mithören und die Wiedergabe oder schließe Fono.
 
-Der Effekt mischt Clips in den gewählten Windows-Eingang. Das kann jede App hören, die diesen Eingang mit Audioeffekten nutzt. Exklusiver Zugriff, der Rohmodus oder ausgeschaltete Audioverbesserungen können den Effekt umgehen. Bei neuen Mikrofonen die Einrichtung für das neue Gerät wiederholen.
+## Soundboard
 
-**Wichtig** – Der offizielle unsignierte Installer von Equalizer APO 1.4.2 deaktiviert den Schutz des Windows-Audioprozesses (Protected AudioDG) systemweit. Das kann geschützte Medien betreffen. Fono zu schließen hebt diese Änderung nicht auf. Die reguläre Deinstallation von Equalizer APO entfernt die Einstellung. Wenn du Equalizer APO später auch anderweitig nutzt, sichere vorher deine Filter.
+- **Abspielen** – Klicke einen Sound an oder drücke im fokussierten Soundboard **1–9**. Erneutes Drücken stoppt den Clip. Bis zu acht Sounds können gleichzeitig laufen. **Alle stoppen** oder **Esc** beendet die Wiedergabe.
+- **Ansicht** – Das Symbol neben **+ Clip** wechselt zwischen Liste und Kacheln. Die grüne Fläche zeigt den Fortschritt. Fono merkt sich die Ansicht für Soundboard und Marktplatz getrennt.
+- **Import** – Nutze **+ Clip**, ziehe Dateien ins Fenster oder kopiere sie im Explorer und drücke **Strg+V**. Lokale Dateien bleiben am ursprünglichen Ort. Unterstützt werden WAV, MP3, FLAC, Ogg/Vorbis, M4A und AAC. Pro Datei gelten maximal 64 MiB, 120 Sekunden und sechs Millionen Mono-Samples.
+- **Kürzel** – Öffne **Rechtsklick oder ••• → Tastenkürzel festlegen**. Drücke z. B. **F8**, **Strg+K**, **Alt+7** oder **Strg+Leertaste**. Bestätige mit **Speichern** oder der Eingabetaste. Windows reserviert das Kürzel auch bei minimiertem Fenster. Vermeide Kombinationen, die du in anderen Apps brauchst. **Kürzel entfernen** gibt sie frei.
+- **Entfernen** – **Vom Soundboard entfernen** entfernt den Eintrag und sein Kürzel. Die Datei bleibt erhalten. **Datei löschen** löscht nach Bestätigung auch die Datei und steht nur für Audiodateien direkt im Fono-Ordner `Clips` zur Verfügung.
+- **Zurückholen** – Fehlen eingebaute Sounds, findest du am Ende des Boards **Standardsounds wiederherstellen**. Eigene Clips und ihre Kürzel bleiben erhalten.
 
-## Im Alltag
+## Marktplatz
 
-- **Mithören** steuert nur deine Kopfhörer. Der Schalter hat keinen Einfluss auf einen laufenden Direktmix. **Nur Kopfhörer** bedeutet, dass nur der lokale Weg läuft.
-- **Mix stoppen** beendet die Zumischung. Auch wenn Fono geschlossen wird oder ausfällt, geht das Originalmikrofon wieder unverändert durch. Der Mikrofon-Schalter in Fono schaltet nur die Stimme im aktiven Mix stumm. Für eine sichere Stummschaltung in Discord dort oder am Gerät stummschalten.
-- Der Mikrofonregler geht bis **500 %**. Hohe Werte machen auch Rauschen lauter. Am besten dann die Rauschunterdrückung anlassen. Erscheint **Aktualisieren**, einmal anklicken und die Windows-Abfrage bestätigen. Erst danach hört Discord mehr als 150 %.
-- **Mix starten** aktiviert die Zumischung wieder. Bleibt **Einrichten** sichtbar, fehlt die Rückmeldung des Effekts. Bis zur Einrichtung kannst du die Clips lokal vorhören.
-- **+ Clip** importiert eigene Audiodateien und regulär exportierte Clips. Du kannst Dateien auch ins Fenster ziehen oder mit Strg+V einfügen.
-- **Marktplatz** findet Sounds auf uwupad.me und myinstants.com. Klick auf eine Zeile hört vor (nur Kopfhörer), **Hinzufügen** legt den Sound aufs Soundboard. Links von dort mit **Link einfügen** oder Strg+V übernehmen.
-- Ein Rechtsklick auf den Sound oder ein Klick auf **•••** öffnet die Optionen. **Vom Soundboard entfernen** behält die Datei. Bei Audiodateien im Ordner **Clips** kannst du mit **Datei löschen** nach Bestätigung auch die Datei endgültig löschen.
-- **Tastenkürzel festlegen** und dann z. B. **F8** oder **Strg+Umschalt+K** drücken. Das Kürzel startet und stoppt diesen Sound auch bei minimiertem Fenster. Fono reserviert es während der Laufzeit in Windows. Über **Kürzel entfernen** gibst du es wieder frei.
-- **DE / EN** oben rechts wechselt die Sprache. Ein Klick oder die Tasten 1 bis 9 im Fenster spielen sie ab. Erneuter Klick stoppt den Clip. Escape stoppt alle Clips.
+Suche auf uwupad.me und Myinstants zusammen oder wähle eine Quelle. Klicke einen Treffer zum Vorhören an und noch einmal zum Stoppen. **Hinzufügen** oder **+** lädt den Sound in dein Board.
 
-## Stimme: Rauschunterdrückung und Co.
+Für einen direkten Link von uwupad.me (`/sound/…`) oder Myinstants (`/instant/…`) nutze **Link einfügen** oder **Strg+V**. Links aus dem Browser lassen sich nicht wie Audiodateien ins Fenster ziehen.
 
-Unten auf **Stimme** klicken. Jeder Effekt hat einen Schalter, manche einen Regler:
+## Stimme und Pegel
 
-- **Rauschunterdrückung** filtert Lüfter, Tippen und Rauschen heraus. Der Regler sagt, wie stark.
-- **Noise Gate** macht das Mikrofon stumm, solange du nicht sprichst. Rutscht der Anfang deiner Sätze weg, den Regler nach links schieben.
-- **Kompressor** macht leise Stellen lauter und laute leiser.
-- **Brummfilter** nimmt tiefes Brummen und Rumpeln weg.
+Öffne **Stimme** und schalte **Mithören** zum Vergleichen ein. Die Effekte wirken bei aktivem Mix oder Mithören.
 
-Die Effekte wirken nur, solange der Mix oder Mithören läuft. Mit Mithören hörst du selbst, wie es klingt. Erscheint bei Stimme **Aktualisieren**, einmal anklicken und die Windows-Abfrage bestätigen. Danach hört auch Discord die Effekte. Die Rauschunterdrückung braucht 44,1 oder 48 kHz am Mikrofon und verzögert die Stimme um etwa 20 ms. Am besten die Rauschunterdrückung in Discord dann ausschalten.
+| Effekt | Wann er hilft |
+| --- | --- |
+| Rauschunterdrückung | Dämpft Lüfter und Tippen. Benötigt 44,1 oder 48 kHz am Mikrofon und fügt rund 20 ms Verzögerung hinzu. Vermeide doppelte Filterung in Discord. |
+| Noise Gate | Schließt in Sprechpausen. Fehlen Wortanfänge, ziehe den Regler nach links. |
+| Kompressor | Gleicht leise und laute Stellen an. |
+| Brummfilter | Reduziert tiefes Brummen und Rumpeln. |
 
-## Was bleibt gespeichert?
+Starte bei 100 % Mikrofonpegel. Der Regler reicht bis 500 % und verstärkt auch Rauschen. Bei Verzerrungen zuerst am Mikrofon selbst leiser stellen. Wenn **Aktualisieren** für den Mikrofoneffekt erscheint, bestätige die Einrichtung, damit alle Effekte und Pegel über 150 % ankommen.
 
-Geräte, Direktmodus, Pegel, Stimmeffekte, Stummschaltung, Mithören, Mix, Kabelautomatik und Clip-Pfade stehen in **%LOCALAPPDATA%\Fono\fono.json**. Beim Schließen gibt Fono seine Audiogeräte frei. **Wenn Mithören oder der Mix eingeschaltet war, öffnet Fono beim nächsten Start wieder das gespeicherte Mikrofon.** Einzelne Sounds starten nicht von selbst. Die App zeichnet nichts auf und lädt nichts hoch. Nur der Marktplatz lädt Sounds von uwupad.me und myinstants.com herunter, in den Ordner **%LOCALAPPDATA%\Fono\Clips**.
+## Fenster und Einstellungen
 
-Der optionale Kabelweg bleibt im Discord-Menü verfügbar. Nur in diesem Modus gilt die Discord-Automatik. Sie kann den Mix automatisch starten, wenn Discord den gewählten Kabeleingang nutzt.
+**?** öffnet die Hilfe, **ⓘ** zeigt Version, Build, Audioweg und die Updateprüfung. **DE/EN** wechselt die Sprache. Ohne eigene Auswahl folgt Fono der Windows-Sprache.
 
-Bei Verzerrungen zuerst den Mikrofonregler auf 100 % setzen und den Kopfhörerpegel vorsichtig anpassen. Ein schon im Mikrofon übersteuertes Signal kann die App nicht reparieren. Bei Aussetzern zum Gegencheck einen kabelgebundenen Kopfhörer verwenden. Die Discord-Rauschunterdrückung kann Clips abschneiden.
-
-Zum Abschalten des Windows-Autostarts lösche nur die Verknüpfung **Fono.lnk** im Ordner **shell:startup**. Die App und ihre Einstellungen bleiben erhalten.
+Fono speichert Geräte, Pegel, Schalter, Tastenkürzel und Dateipfade unter `%LOCALAPPDATA%\Fono\fono.json`. Downloads liegen daneben in `Clips`. Ein zuvor manuell gestarteter Mix und Mithören können das Mikrofon beim nächsten Start wieder öffnen. Einzelne Sounds starten nicht von selbst. Fono zeichnet keine Mikrofonspur auf.

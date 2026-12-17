@@ -1,17 +1,26 @@
-# Updates und GitHub Actions
+# Fono aktualisieren
 
-Die installierte App prüft beim Start und alle zwölf Stunden das [neueste stabile Release](https://github.com/Mailo037/Fono/releases/latest). GitHub erhält dabei die übliche HTTPS-Anfrage mit IP-Adresse und Fono-Version. Einstellungen, Gerätenamen und Clips werden nicht übertragen. Entwicklungsversionen außerhalb des Installationsordners prüfen keine Updates.
+Öffne **ⓘ Info → Nach Updates suchen**. Dort siehst du die laufende Version und das Ergebnis der Prüfung. Die installierte App prüft außerdem beim Start und alle zwölf Stunden das [neueste stabile GitHub-Release](https://github.com/Mailo037/Fono/releases/latest).
 
-Ein neuerer Installer wird unter `%LOCALAPPDATA%\Fono\Updates` zwischengespeichert. **Installieren und neu starten** beendet den Mix, aktualisiert Fono und öffnet die App wieder. Mit dem Kreuz lässt sich der Hinweis bis zur nächsten Prüfung schließen. Wenn GitHub nicht erreichbar ist, bleibt die App benutzbar. Fono 0.1.0 enthält noch keinen Updater. Der erste Wechsel von dieser Version erfolgt über den Download des nächsten veröffentlichten Installers.
+- **Kein Update verfügbar** – Es wurde kein neueres passendes stabiles Windows-Paket gefunden.
+- **Update verfügbar** – Die installierte App lädt das Paket nach `%LOCALAPPDATA%\Fono\Updates`. Beende laufende Anrufe vor **Installieren und neu starten**. Der Mix wird unterbrochen. Das Kreuz schließt den Hinweis bis zur nächsten Prüfung.
+- **Prüfung fehlgeschlagen** – Fono bleibt nutzbar. Prüfe den Internetzugang und versuche es erneut. Bei Bedarf lade den Installer manuell herunter.
+- **Entwicklungsversion** – Außerhalb von `%LOCALAPPDATA%\Programs\Fono\Fono.exe` ist die manuelle Abfrage möglich. Automatische Prüfung, Download und Installation bleiben der installierten App vorbehalten.
 
-## Prüfen
+Die ursprünglich veröffentlichte **0.1.0** hat keinen Updater. Fehlt der Knopf, lade den nächsten Installer von GitHub herunter und starte ihn nach dem Schließen von Fono. Einstellungen und Clips bleiben erhalten.
 
-- **Windows CI** baut und testet App und Effekt bei Pull Requests und Pushes auf main. Der Workflow hat nur Lesezugriff auf den Repository-Inhalt.
-- Lokal prüft `./build.ps1 -Test` auch Versionsvergleich und Prüfsummen. Der optionale Test `cargo test --locked github_download -- --ignored` lädt das aktuelle Paket nur in den Arbeitsspeicher.
-- Für neue Versionen die Versionsnummer in `Cargo.toml` und den Fono-Eintrag in `Cargo.lock` aktualisieren und die Tests abwarten.
+## Download prüfen
 
-## Installer vorbereiten
+Lade die EXE und ihre `.sha256`-Datei in denselben Ordner. Ersetze die Beispielversion und vergleiche in PowerShell die Prüfsummen.
 
-Unter **Actions → Windows-Installer vorbereiten → Run workflow** den Branch main und die Versionsnummer ohne v auswählen. Der Standardlauf stellt den Installer und die Prüfsumme sieben Tage lang als Build-Artefakt bereit. Nur die zusätzliche Option für einen Entwurf erzeugt einen unveröffentlichten GitHub-Release-Entwurf. Kein Workflow veröffentlicht selbstständig.
+```powershell
+$name = 'Fono-0.1.0-Setup-x64.exe'
+$expected = ((Get-Content -LiteralPath "$name.sha256" -Raw).Trim() -split '\s+')[0]
+(Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -eq $expected
+```
 
-Erst nach Prüfung des Installers den Entwurf manuell als stabiles Release veröffentlichen. Für Version X.Y.Z müssen Tag `vX.Y.Z`, Datei `Fono-X.Y.Z-Setup-x64.exe` und die Version im Programm zusammenpassen. GitHub muss den SHA-256-Digest für das Asset liefern. Fono überspringt Vorabversionen, Entwürfe und Pakete über 128 MiB. Es vergleicht Größe und SHA-256 vor der Installation. Die Prüfsumme stammt von GitHub und ersetzt keine unabhängige Herausgebersignatur.
+Bei `False` oder einem Fehler den Installer nicht starten. Der eingebaute Updater prüft Größe und SHA-256 anhand der GitHub-Daten. Eine Prüfsumme vom selben Anbieter ersetzt keine unabhängige Herausgebersignatur.
+
+GitHub erhält bei der Prüfung die IP-Adresse und Fono-Version. Einstellungen, Gerätenamen und Clips werden nicht übertragen.
+
+[Einrichtung](../SETUP.md) · [Release veröffentlichen](https://github.com/Mailo037/Fono/blob/main/PUBLISH.md)

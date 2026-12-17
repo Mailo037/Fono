@@ -12,6 +12,24 @@ pub struct Shortcut {
     key: u8,
 }
 
+fn special_keys() -> [(&'static str, VIRTUAL_KEY, &'static str); 13] {
+    [
+        ("space", VK_SPACE, t("Leertaste", "Space")),
+        ("enter", VK_RETURN, t("Eingabe", "Enter")),
+        ("backspace", VK_BACK, t("Rücktaste", "Backspace")),
+        ("up", VK_UP, "↑"),
+        ("down", VK_DOWN, "↓"),
+        ("left", VK_LEFT, "←"),
+        ("right", VK_RIGHT, "→"),
+        ("home", VK_HOME, t("Pos1", "Home")),
+        ("end", VK_END, t("Ende", "End")),
+        ("pageup", VK_PRIOR, t("Bild ↑", "Page Up")),
+        ("pagedown", VK_NEXT, t("Bild ↓", "Page Down")),
+        ("insert", VK_INSERT, t("Einfg", "Insert")),
+        ("delete", VK_DELETE, t("Entf", "Delete")),
+    ]
+}
+
 impl Shortcut {
     pub fn parse(key: &str, mods: gpui::Modifiers) -> Option<Self> {
         if mods.platform || mods.function {
@@ -32,13 +50,15 @@ impl Shortcut {
                 modifiers |= MOD_SHIFT.0;
                 scan as u8
             }
+            _ if !key.starts_with('f') => special_keys().into_iter()
+                .find(|(name, _, _)| *name == key)?.1.0 as u8,
             _ => {
                 VK_F1.0 as u8
                     + key
                         .strip_prefix('f')?
                         .parse::<u8>()
                         .ok()
-                        .filter(|n| (1..=11).contains(n))?
+                        .filter(|n| (1..=24).contains(n))?
                     - 1
             }
         };
@@ -47,15 +67,22 @@ impl Shortcut {
     }
 
     fn valid(self) -> bool {
-        let f_key = (VK_F1.0 as u8..=VK_F11.0 as u8).contains(&self.key);
+        let f_key = (VK_F1.0 as u8..=VK_F24.0 as u8).contains(&self.key);
         let ctrl = self.modifiers & MOD_CONTROL.0 != 0;
         let alt = self.modifiers & MOD_ALT.0 != 0;
-        let shift = self.modifiers & MOD_SHIFT.0 != 0;
-        self.modifiers <= 7
-            && ((f_key && !(alt && self.key == VK_F4.0 as u8))
-                || ((self.key.is_ascii_uppercase() || self.key.is_ascii_digit())
-                    && ctrl
-                    && (alt || shift)))
+        if self.modifiers > 7 || self.key == VK_F12.0 as u8 {
+            return false;
+        }
+        if f_key {
+            return !(alt && self.key == VK_F4.0 as u8);
+        }
+        if ctrl && alt && self.key == VK_DELETE.0 as u8 {
+            return false;
+        }
+        if self.key.is_ascii_uppercase() || self.key.is_ascii_digit() {
+            return ctrl || alt;
+        }
+        self.modifiers != 0 && special_keys().iter().any(|(_, vk, _)| vk.0 as u8 == self.key)
     }
 
     pub fn label(self) -> String {
@@ -69,7 +96,9 @@ impl Shortcut {
         if self.modifiers & MOD_SHIFT.0 != 0 {
             label.push_str(t("Umschalt+", "Shift+"));
         }
-        if self.key >= VK_F1.0 as u8 {
+        if let Some((_, _, name)) = special_keys().into_iter().find(|(_, vk, _)| vk.0 as u8 == self.key) {
+            label.push_str(name);
+        } else if self.key >= VK_F1.0 as u8 {
             label.push_str(&format!("F{}", self.key - VK_F1.0 as u8 + 1));
         } else {
             label.push(self.key as char);
@@ -194,7 +223,16 @@ mod tests {
         assert!(Shortcut::parse("f12", mods).is_none());
         assert_eq!(Shortcut::parse("f8", mods).unwrap().label(), "F8");
         mods.control = true;
-        assert!(Shortcut::parse("v", mods).is_none());
+        assert!(Shortcut::parse("k", mods).is_some());
+        assert!(Shortcut::parse("space", mods).is_some());
+        assert!(Shortcut::parse("left", mods).unwrap().label().ends_with('←'));
+        mods.control = false;
+        mods.alt = true;
+        assert!(Shortcut::parse("7", mods).is_some());
+        assert!(Shortcut::parse("f4", mods).is_none());
+        mods.control = true;
+        assert!(Shortcut::parse("delete", mods).is_none());
+        mods.alt = false;
         mods.shift = true;
         assert_eq!(Shortcut::parse("a", mods).unwrap().key, b'A');
     }

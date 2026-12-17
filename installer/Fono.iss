@@ -41,6 +41,9 @@ Source: "..\target\package\Direct\setup.ps1"; DestDir: "{app}\Direct"; Flags: ig
 Source: "..\Direct\configure.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\Direct\install.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\Anleitung.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\SETUP.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\UPDATES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Fono"; Filename: "{app}\Fono.exe"

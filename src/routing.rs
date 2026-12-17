@@ -129,12 +129,15 @@ pub struct Settings {
     pub mic_gain: u32,
     pub monitor_gain: u32,
     pub clip_gain: u32,
+    pub board_tiles: bool,
+    pub market_tiles: bool,
     pub auto_discord: bool,
     pub muted: bool,
     pub monitor: bool,
     pub manual_live: bool,
     pub auto_paused: bool,
     pub files: Vec<PathBuf>,
+    pub hidden_cues: std::collections::BTreeSet<String>,
     pub shortcuts: std::collections::BTreeMap<String, crate::hotkeys::Shortcut>,
     pub downloads: std::collections::BTreeMap<String, PathBuf>,
     pub voice: Voice,
@@ -193,12 +196,15 @@ impl Default for Settings {
             mic_gain: 100,
             monitor_gain: 35,
             clip_gain: 75,
+            board_tiles: true,
+            market_tiles: false,
             auto_discord: false,
             muted: false,
             monitor: false,
             manual_live: false,
             auto_paused: false,
             files: vec![],
+            hidden_cues: Default::default(),
             shortcuts: Default::default(),
             downloads: Default::default(),
             voice: Voice::default(),
@@ -394,6 +400,7 @@ mod tests {
         let legacy: Settings =
             serde_json::from_str(r#"{"mic":"speedlink","mic_gain":150}"#).unwrap();
         assert!(!legacy.monitor && !legacy.manual_live && !legacy.direct);
+        assert!(legacy.board_tiles && !legacy.market_tiles);
         assert!(legacy.shortcuts.is_empty() && legacy.downloads.is_empty());
         let key = crate::hotkeys::Shortcut::parse("f8", Default::default()).unwrap();
         let settings = Settings {
@@ -405,12 +412,15 @@ mod tests {
             auto_discord: true,
             direct: true,
             phones: "usb".into(),
+            board_tiles: false,
+            market_tiles: true,
             clip_gain: 47,
             monitor_gain: 21,
             files: vec![PathBuf::from("a.wav")],
             ..legacy
         };
         let s: Settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(!s.board_tiles && s.market_tiles);
         assert!(s.muted && s.monitor && s.manual_live && s.auto_discord && s.direct);
         assert_eq!((s.mic.as_str(), s.phones.as_str()), ("speedlink", "usb"));
         assert_eq!((s.mic_gain, s.monitor_gain, s.clip_gain), (150, 21, 47));

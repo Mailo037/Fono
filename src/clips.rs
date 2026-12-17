@@ -16,6 +16,10 @@ pub struct Clip {
 }
 
 impl Clip {
+    pub fn progress(&self, position: f64) -> f32 {
+        (position / self.samples.len().max(1) as f64).clamp(0., 1.) as f32
+    }
+
     pub fn read(&self, pos: f64) -> Option<f32> {
         let i = pos as usize;
         let a = *self.samples.get(i)?;

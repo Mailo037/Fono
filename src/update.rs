@@ -92,6 +92,9 @@ pub fn check() -> Result<Option<Update>> {
     let Some(update) = latest(&Version::parse(env!("CARGO_PKG_VERSION"))?)? else {
         return Ok(None);
     };
+    if !installed() {
+        return Ok(Some(update));
+    }
     let dir = crate::data::folder()?.join("Updates");
     fs::create_dir_all(&dir)?;
     let file = dir.join(&update.name);
@@ -235,6 +238,14 @@ mod tests {
             change(&mut r.assets[0]);
             assert!(select(r, &Version::new(0, 1, 0)).is_none());
         }
+    }
+
+    #[test]
+    #[ignore = "Reads public GitHub release metadata"]
+    fn github_metadata() {
+        let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let update = latest(&version).unwrap();
+        assert!(update.is_none_or(|u| u.version > version));
     }
 
     #[test]

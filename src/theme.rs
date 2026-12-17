@@ -14,7 +14,6 @@ pub const CONTROL: f32 = 174.;
 pub const PERCENT: f32 = 44.;
 pub const EFFECT: f32 = 44.;
 pub const EFFECT_SLIDER: f32 = 150.;
-pub const BOARD_SLIDER: f32 = 96.;
 pub const BADGE: f32 = 28.;
 pub const SWITCH: f32 = 28.;
 pub const TRACK_HEIGHT: f32 = 3.;
@@ -30,6 +29,7 @@ pub const ACTION_HEIGHT: f32 = 52.;
 pub const SLIDER_KNOB: f32 = 10.;
 /// Fade-in for tabs, dialogs and messages.
 pub const FADE_MS: u64 = 180;
+pub const SPIN_MS: u64 = 800;
 pub const TINY: f32 = 11.;
 pub const LABEL: f32 = 12.;
 pub const BODY: f32 = 13.;

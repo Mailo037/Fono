@@ -43,40 +43,102 @@ enum Tab {
     Market,
 }
 
-/// The marketplace page: browse, preview and add sounds.
-struct Market {
-    source: Source,
-    query: String,
+#[derive(Default)]
+struct Feed {
     sounds: Vec<Sound>,
     page: usize,
     loading: bool,
-    more: bool,
-    error: Option<String>,
+    exhausted: bool,
+    failed: bool,
+}
+
+impl Feed {
+    fn append(&mut self, list: Vec<Sound>) {
+        let before = self.sounds.len();
+        self.exhausted = list.len() < market::PAGE;
+        for sound in list {
+            if !self.sounds.iter().any(|x| x.audio == sound.audio) {
+                self.sounds.push(sound);
+            }
+        }
+        self.exhausted |= self.sounds.len() == before;
+        self.page += 1;
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Filters {
+    source: Option<Source>,
+    title: bool,
+    hide_added: bool,
+    alphabetical: bool,
+}
+
+const SOURCES: [Source; 2] = [Source::Uwupad, Source::Myinstants];
+
+#[derive(Default)]
+struct Market {
+    query: String,
+    feeds: [Feed; 2],
+    filters: Filters,
     request: usize,
     edit: usize,
+    pending: bool,
     /// The sound being loaded or played, and its player once it runs.
     preview: Option<(String, Option<Preview>)>,
     saving: Vec<String>,
     scroll: ScrollHandle,
 }
 
-impl Default for Market {
-    fn default() -> Self {
-        Self {
-            source: Source::Uwupad,
-            query: String::new(),
-            sounds: vec![],
-            page: 0,
-            loading: false,
-            more: false,
-            error: None,
-            request: 0,
-            edit: 0,
-            preview: None,
-            saving: vec![],
-            scroll: ScrollHandle::new(),
-        }
+fn search_words(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+impl Market {
+    fn active_feeds(&self) -> impl Iterator<Item = (Source, &Feed)> {
+        SOURCES.into_iter().zip(&self.feeds)
+            .filter(|(source, _)| self.filters.source.is_none_or(|selected| selected == *source))
     }
+
+    fn results(&self, settings: &Settings) -> Vec<&Sound> {
+        let query = search_words(&self.query);
+        let mut hits = Vec::new();
+        for (_, feed) in self.active_feeds() {
+            for (index, sound) in feed.sounds.iter().enumerate() {
+                if self.filters.hide_added && on_board(settings, sound) {
+                    continue;
+                }
+                let title = search_words(&sound.title);
+                let rank = if query.is_empty() || title == query {
+                    0
+                } else if title.starts_with(&query) {
+                    1
+                } else if title.contains(&query) {
+                    2
+                } else if query.split_whitespace().all(|word| title.contains(word)) {
+                    3
+                } else if self.filters.title {
+                    continue;
+                } else {
+                    4
+                };
+                hits.push((rank, index, title, sound));
+            }
+        }
+        if self.filters.alphabetical {
+            hits.sort_by(|a, b| a.2.cmp(&b.2));
+        } else {
+            // Keep each site's original order within a rank and alternate sources.
+            hits.sort_by_key(|hit| (hit.0, hit.1));
+        }
+        hits.into_iter().map(|hit| hit.3).collect()
+    }
+}
+
+fn on_board(settings: &Settings, sound: &Sound) -> bool {
+    settings.downloads.get(&sound.audio).is_some_and(|path| settings.files.contains(path))
 }
 
 struct Drag {
@@ -95,6 +157,37 @@ struct Pad {
 }
 
 impl Pad {
+    fn load(settings: &Settings) -> Vec<Self> {
+        let mut pads: Vec<_> = settings
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| Pad::from_file(i + 1, f))
+            .collect();
+        let mut next = pads.len() + 1;
+        Self::add_cues(&mut pads, &mut next, settings);
+        pads
+    }
+
+    fn add_cues(pads: &mut Vec<Self>, next: &mut usize, settings: &Settings) {
+        for (names, clip) in clips::cues() {
+            if pads.iter().any(|pad| pad.names == Some(names)) {
+                continue;
+            }
+            let pad = Pad {
+                id: *next,
+                name: names.0.into(),
+                names: Some(names),
+                file: None,
+                pcm: Some(clip),
+            };
+            if !settings.hidden_cues.contains(&pad.identity()) {
+                pads.push(pad);
+                *next += 1;
+            }
+        }
+    }
+
     fn from_file(id: usize, file: &std::path::Path) -> Self {
         Self {
             id,
@@ -140,12 +233,29 @@ impl Pad {
 #[derive(Clone, Copy, PartialEq)]
 enum ClipAction {
     Options,
-    Record,
+    Record(Option<Shortcut>),
     Remove,
     Delete,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Filters(Filters),
+    Help,
+    Info,
+}
+
+enum UpdateStatus {
+    Idle,
+    Checking,
+    NoUpdate,
+    Available(String),
+    Failed,
+}
+
 pub struct Studio {
+    update_status: UpdateStatus,
+    panel: Option<Panel>,
     update: Option<crate::update::Update>,
     editor: Option<(usize, ClipAction)>,
     hotkeys: Hotkeys,
@@ -191,21 +301,7 @@ impl Studio {
             Devices::default()
         });
         devices.suggest(&mut settings);
-        let mut pads: Vec<_> = settings
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| Pad::from_file(i + 1, f))
-            .collect();
-        for (names, clip) in clips::cues() {
-            pads.push(Pad {
-                id: pads.len() + 1,
-                name: names.0.into(),
-                names: Some(names),
-                file: None,
-                pcm: Some(clip),
-            });
-        }
+        let pads = Pad::load(&settings);
         let next_id = pads.len() + 1;
         let muted = settings.muted;
         cx.observe_window_visibility(window, |s, visibility, _, cx| {
@@ -220,8 +316,8 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             while let Ok(key) = events.recv().await {
                 if this.update(cx, |s, cx| {
-                    if let Some((id, ClipAction::Record)) = s.editor {
-                        s.bind(id, Some(key));
+                    if let Some((id, ClipAction::Record(_))) = s.editor {
+                        s.open_clip(id, ClipAction::Record(Some(key)), cx);
                         cx.notify();
                     } else if s.editor.is_none()
                         && let Some((&id, _)) = s.bindings.iter().find(|(_, k)| **k == key)
@@ -232,6 +328,8 @@ impl Studio {
             }
         }).detach();
         let mut studio = Self {
+            panel: None,
+            update_status: UpdateStatus::Idle,
             update: None,
             hotkeys,
             bindings: Default::default(),
@@ -281,18 +379,40 @@ impl Studio {
             }
             cx.spawn(async move |this, cx| {
                 loop {
-                    let result = cx.background_spawn(async { crate::update::check() }).await;
-                    if this.update(cx, |studio, cx| {
-                        if let Ok(update) = result {
-                            studio.update = update;
-                            cx.notify();
-                        }
-                    }).is_err() { break; }
+                    if this.update(cx, |s, cx| s.check_updates(cx)).is_err() { break; }
                     cx.background_executor().timer(Duration::from_secs(12 * 60 * 60)).await;
                 }
             }).detach();
         }
         studio
+    }
+
+    fn check_updates(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.update_status, UpdateStatus::Checking) {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async { crate::update::check() }).await;
+            this.update(cx, |s, cx| {
+                s.update_status = match result {
+                    Ok(Some(update)) => {
+                        let version = update.version.to_string();
+                        if crate::update::installed() {
+                            s.update = Some(update);
+                        }
+                        UpdateStatus::Available(version)
+                    }
+                    Ok(None) => {
+                        s.update = None;
+                        UpdateStatus::NoUpdate
+                    }
+                    Err(_) => UpdateStatus::Failed,
+                };
+                cx.notify();
+            }).ok();
+        }).detach();
     }
 
     fn install_update(&mut self, cx: &mut Context<Self>) {
@@ -632,7 +752,10 @@ impl Studio {
                     if !watched.ptr_eq(&Arc::downgrade(&engine.controls)) {
                         return false;
                     }
-                    tick = if studio.visible || engine.previewing_clip() {
+                    let busy = engine.controls.busy();
+                    tick = if busy && studio.visible && studio.tab == Tab::Board {
+                        33
+                    } else if studio.visible || engine.previewing_clip() {
                         80
                     } else {
                         400
@@ -645,8 +768,7 @@ impl Studio {
                         0.
                     };
                     let previous = studio.meter;
-                    studio.meter = peak.max(studio.meter - 0.09);
-                    let busy = engine.controls.busy();
+                    studio.meter = peak.max(studio.meter - 0.09 * tick as f32 / 80.);
                     let connecting = engine.connecting();
                     if engine.failed() {
                         studio.stop();
@@ -849,9 +971,8 @@ impl Studio {
         if market::is_link(&text) {
             self.add_link(text, cx);
         } else if self.tab == Tab::Market {
-            self.market
-                .query
-                .extend(text.chars().filter(|c| !c.is_control()).take(80));
+            let room = 80usize.saturating_sub(self.market.query.chars().count());
+            self.market.query.extend(text.chars().filter(|c| !c.is_control()).take(room));
             self.typed(cx);
         }
     }
@@ -946,73 +1067,88 @@ impl Studio {
 
     fn open_market(&mut self, cx: &mut Context<Self>) {
         self.tab = Tab::Market;
-        if self.market.sounds.is_empty() && !self.market.loading {
+        if self.market.request == 0 {
             self.search(true, cx);
         }
         cx.notify();
     }
 
-    fn set_source(&mut self, source: Source, cx: &mut Context<Self>) {
-        if self.market.source != source {
-            self.market.source = source;
+    fn apply_filters(&mut self, filters: Filters, cx: &mut Context<Self>) {
+        self.panel = None;
+        let old = self.market.filters;
+        self.market.filters = filters;
+        if old.source != filters.source {
             self.search(true, cx);
+        } else if old != filters {
+            self.market.preview = None;
+            self.market.scroll.set_offset(point(px(0.), px(0.)));
         }
+        cx.notify();
     }
 
     /// Loads the first page again (`reset`) or the next one.
     fn search(&mut self, reset: bool, cx: &mut Context<Self>) {
+        self.load_feeds(reset, false, cx);
+    }
+
+    fn retry_search(&mut self, cx: &mut Context<Self>) {
+        self.load_feeds(false, true, cx);
+    }
+
+    fn load_feeds(&mut self, reset: bool, retry: bool, cx: &mut Context<Self>) {
         let m = &mut self.market;
+        m.edit += 1;
+        m.pending = false;
         if reset {
-            m.page = 0;
-            m.sounds.clear();
+            m.request += 1;
+            m.feeds = Default::default();
+            m.preview = None;
             m.scroll.set_offset(point(px(0.), px(0.)));
-        } else {
-            m.page += 1;
         }
-        m.loading = true;
-        m.error = None;
-        m.request += 1;
-        let (request, source, query, page) = (m.request, m.source, m.query.clone(), m.page);
+        let request = m.request;
+        for (i, source) in SOURCES.into_iter().enumerate() {
+            let feed = &mut m.feeds[i];
+            if m.filters.source.is_some_and(|selected| selected != source)
+                || feed.loading || feed.exhausted || feed.failed != retry
+            {
+                continue;
+            }
+            feed.loading = true;
+            feed.failed = false;
+            let page = feed.page;
+            let query = m.query.split_whitespace().collect::<Vec<_>>().join(" ");
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_spawn(async move { market::browse(source, &query, page) })
+                    .await;
+                this.update(cx, |s, cx| {
+                    let m = &mut s.market;
+                    if m.request != request {
+                        return;
+                    }
+                    let feed = &mut m.feeds[i];
+                    feed.loading = false;
+                    match result {
+                        Ok(list) => feed.append(list),
+                        Err(_) => feed.failed = true,
+                    }
+                    cx.notify();
+                }).ok();
+            }).detach();
+        }
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { market::browse(source, &query, page) })
-                .await;
-            this.update(cx, |s, cx| {
-                let m = &mut s.market;
-                if m.request != request {
-                    return;
-                }
-                m.loading = false;
-                match result {
-                    Ok(list) => {
-                        m.more = list.len() >= market::PAGE;
-                        for sound in list {
-                            if !m.sounds.iter().any(|x| x.audio == sound.audio) {
-                                m.sounds.push(sound);
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        m.more = false;
-                        m.error = Some(e.to_string());
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Searches shortly after the last key press.
     fn typed(&mut self, cx: &mut Context<Self>) {
+        self.market.request += 1;
+        self.market.pending = true;
         self.market.edit += 1;
         let edit = self.market.edit;
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(400))
+                .timer(Duration::from_millis(250))
                 .await;
             this.update(cx, |s, cx| {
                 if s.market.edit == edit {
@@ -1066,7 +1202,7 @@ impl Studio {
             }
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(100))
+                    .timer(Duration::from_millis(33))
                     .await;
                 let Ok(going) = this.update(cx, |s, cx| match &s.market.preview {
                     Some((a, Some(p))) if *a == audio => {
@@ -1075,6 +1211,9 @@ impl Studio {
                             cx.notify();
                             false
                         } else {
+                            if s.visible {
+                                cx.notify();
+                            }
                             true
                         }
                     }
@@ -1165,8 +1304,8 @@ impl Studio {
 
     fn remove(&mut self, id: usize, delete: bool) {
         let Some(pad) = self.pads.iter().find(|p| p.id == id) else { return };
-        let Some(path) = pad.file.as_ref() else { return };
         if delete {
+            let Some(path) = pad.file.as_ref() else { return };
             if self.editor != Some((id, ClipAction::Delete))
                 || !pad.deletable() || std::fs::remove_file(path).is_err()
             {
@@ -1177,7 +1316,11 @@ impl Studio {
             self.settings.downloads.retain(|_, f| f != path);
         }
         self.settings.shortcuts.remove(&pad.identity());
-        self.settings.files.retain(|f| f != path);
+        if let Some(path) = &pad.file {
+            self.settings.files.retain(|f| f != path);
+        } else {
+            self.settings.hidden_cues.insert(pad.identity());
+        }
         if let Some(key) = self.bindings.remove(&id) {
             self.hotkeys.set(key, false);
         }
@@ -1191,10 +1334,6 @@ impl Studio {
         self.editor = None;
         self.message = None;
         self.save();
-    }
-
-    fn playing(&self, id: usize) -> bool {
-        self.engine.as_ref().is_some_and(|e| e.controls.playing(id))
     }
 
     fn stop_clips(&mut self) {
@@ -1262,16 +1401,28 @@ impl Studio {
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
+        if let Some(panel) = self.panel {
+            if let Panel::Filters(filters) = panel && key == "enter" && !event.is_held {
+                self.apply_filters(filters, cx);
+            } else if key == "escape" && !event.is_held {
+                self.panel = None;
+                cx.notify();
+            }
+            return;
+        }
         if let Some((id, action)) = self.editor {
             if event.is_held { return; }
             if key == "escape" {
                 self.editor = (action != ClipAction::Options).then_some((id, ClipAction::Options));
                 self.message = None;
-            } else if action == ClipAction::Record {
-                if let Some(key) = Shortcut::parse(key, modifiers) {
-                    self.bind(id, Some(key));
+            } else if let ClipAction::Record(pending) = action {
+                if key == "enter" && modifiers == Modifiers::default() && pending.is_some() {
+                    self.bind(id, pending);
+                } else if let Some(key) = Shortcut::parse(key, modifiers) {
+                    self.open_clip(id, ClipAction::Record(Some(key)), cx);
                 } else {
-                    self.message = Some(t("Ungültiges Kürzel. Probiere z. B. F8.", "Invalid shortcut. Try F8.").into());
+                    self.editor = Some((id, ClipAction::Record(None)));
+                    self.message = Some(t("Ungültiges Kürzel. Probiere Strg+K oder F8.", "Invalid shortcut. Try Ctrl+K or F8.").into());
                 }
             }
             cx.notify();
@@ -1294,7 +1445,6 @@ impl Studio {
                     return;
                 }
                 "enter" => {
-                    self.market.edit += 1;
                     self.search(true, cx);
                     return;
                 }
@@ -1334,7 +1484,73 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::Pad;
+    use super::{Feed, Market, Pad, Settings, Sound, Source};
+
+    fn sound(name: &str) -> Sound {
+        Sound { title: name.into(), audio: name.into() }
+    }
+
+    #[test]
+    fn market_ranks_both_sites_and_combines_filters() {
+        let mut settings = Settings::default();
+        let mut m = Market { query: "  BIG   boom ".into(), ..Default::default() };
+        m.feeds[0].append(vec![sound("Boom big"), sound("Other"), sound("Big boom remix")]);
+        m.feeds[1].append(vec![sound("BIG-boom!"), sound("A big boom")]);
+        let titles = |m: &Market| m.results(&settings).into_iter()
+            .map(|s| s.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&m), ["BIG-boom!", "Big boom remix", "A big boom", "Boom big", "Other"]);
+        m.filters.title = true;
+        m.filters.alphabetical = true;
+        assert_eq!(titles(&m), ["A big boom", "BIG-boom!", "Big boom remix", "Boom big"]);
+        m.filters.source = Some(Source::Myinstants);
+        assert_eq!(titles(&m), ["A big boom", "BIG-boom!"]);
+        settings.downloads.insert("BIG-boom!".into(), "clip.wav".into());
+        settings.files.push("clip.wav".into());
+        m.filters.hide_added = true;
+        assert_eq!(m.results(&settings), [&sound("A big boom")]);
+        settings.files.clear();
+        assert_eq!(m.results(&settings).len(), 2);
+    }
+
+    #[test]
+    fn market_stops_on_repeated_pages() {
+        let mut feed = Feed::default();
+        let page: Vec<_> = (0..super::market::PAGE).map(|i| sound(&i.to_string())).collect();
+        feed.append(page.clone());
+        assert!(!feed.exhausted);
+        feed.append(page.clone());
+        assert!(feed.exhausted);
+        assert_eq!(feed.sounds, page);
+    }
+
+
+    #[test]
+    fn removed_cue_stays_off_the_board_after_reload() {
+        let mut settings: super::Settings = serde_json::from_str("{}").unwrap();
+        let pads = Pad::load(&settings);
+        settings.hidden_cues.insert(pads[0].identity());
+        let saved = serde_json::to_vec(&settings).unwrap();
+        let restored = Pad::load(&serde_json::from_slice(&saved).unwrap());
+        assert!(restored.iter().map(Pad::identity).eq(pads[1..].iter().map(Pad::identity)));
+        assert!(restored.iter().enumerate().all(|(i, pad)| pad.id == i + 1));
+    }
+
+    #[test]
+    fn restoring_cues_preserves_existing_pads_and_ids() {
+        let mut settings = super::Settings::default();
+        settings.files.push("custom.wav".into());
+        let mut pads = Pad::load(&settings);
+        let count = pads.len();
+        let mut next = count + 1;
+        let removed = pads.remove(1).identity();
+        let existing = pads[1].id;
+        Pad::add_cues(&mut pads, &mut next, &settings);
+        assert_eq!(pads.len(), count);
+        assert_eq!(pads[0].file.as_ref(), settings.files.first());
+        assert_eq!(pads[1].id, existing);
+        assert_eq!(pads.last().unwrap().identity(), removed);
+        assert_eq!(pads.last().unwrap().id, count + 1);
+    }
 
     #[test]
     fn only_audio_in_clips_can_be_deleted_and_names_do_not_collide() {
@@ -1399,7 +1615,7 @@ impl EntityInputHandler for Studio {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tab != Tab::Market || self.menu.is_some() {
+        if self.tab != Tab::Market || self.menu.is_some() || self.panel.is_some() {
             return;
         }
         let room = 80usize.saturating_sub(self.market.query.chars().count());

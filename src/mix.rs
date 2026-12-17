@@ -78,6 +78,7 @@ pub struct Controls {
     pub peak: AtomicU32,
     voice: [AtomicU32; 4],
     active: [AtomicUsize; VOICES],
+    progress: [AtomicU32; VOICES],
     events: ArrayQueue<Event>,
     retired: ArrayQueue<Voice>,
 }
@@ -93,6 +94,7 @@ impl Controls {
             peak: 0.into(),
             voice: settings.voice.params().pack().map(AtomicU32::new),
             active: std::array::from_fn(|_| 0.into()),
+            progress: std::array::from_fn(|_| 0.into()),
             events: ArrayQueue::new(32),
             retired: ArrayQueue::new(64),
         })
@@ -119,6 +121,12 @@ impl Controls {
         }
     }
 
+    pub fn progress(&self, id: usize) -> Option<f32> {
+        self.active.iter().position(|slot| slot.load(Relaxed) == id)
+            .map(|i| f32::from_bits(self.progress[i].load(Relaxed)))
+    }
+
+    #[cfg(test)]
     pub fn playing(&self, id: usize) -> bool {
         self.active.iter().any(|slot| slot.load(Relaxed) == id)
     }
@@ -214,6 +222,7 @@ impl Mixer {
                     .unwrap_or(self.next);
                 self.next = (i + 1) % VOICES;
                 self.remove(i);
+                self.controls.progress[i].store(0, Relaxed);
                 self.controls.active[i].store(voice.id, Relaxed);
                 self.voices[i] = Some(voice);
             } else {
@@ -278,6 +287,11 @@ impl Mixer {
     }
 
     pub fn finish(&self) {
+        for (i, voice) in self.voices.iter().enumerate() {
+            if let Some(v) = voice {
+                self.controls.progress[i].store(v.clip.progress(v.position).to_bits(), Relaxed);
+            }
+        }
         self.controls
             .peak
             .fetch_max((self.peak * 1000.) as u32, Relaxed);
@@ -414,6 +428,31 @@ mod tests {
         for _ in 0..96 {
             mixer.sample(value);
         }
+    }
+
+    #[test]
+    fn progress_tracks_each_clip_at_its_own_rate() {
+        let (c, mut m) = setup();
+        c.play(1, clip(0.25));
+        c.play(2, Arc::new(Clip { samples: vec![0.; 1024].into(), rate: 24000 }));
+        m.begin();
+        for _ in 0..512 {
+            m.sample(0.);
+        }
+        m.finish();
+        assert_eq!(c.progress(1), Some(0.5));
+        assert_eq!(c.progress(2), Some(0.25));
+        c.stop_clip(2);
+        m.begin();
+        assert_eq!(c.progress(2), None);
+        for _ in 0..513 {
+            m.direct_sample(0.);
+        }
+        m.finish();
+        assert_eq!(c.progress(1), None);
+        c.play(1, clip(0.25));
+        m.begin();
+        assert_eq!(c.progress(1), Some(0.));
     }
 
     #[test]
