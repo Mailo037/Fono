@@ -1005,6 +1005,22 @@ impl Studio {
                         )
                     }),
             )
+            .when_some(self.update.as_ref(), |c, update| {
+                c.child(row().flex_none().gap(px(XS)).px(px(XS)).py(px(SMALL))
+                    .rounded(px(RAD)).bg(rgb(ACTIVE))
+                    .child(icon(Glyph::Download, MD, ACCENT))
+                    .child(div().flex_1().text_size(px(LABEL))
+                        .child(format!("Fono {} {}", update.version, t("ist bereit", "is ready"))))
+                    .child(button("install-update").bg(rgb(TILE))
+                        .child(t("Installieren und neu starten", "Install and restart"))
+                        .on_click(cx.listener(|s, _, _, cx| s.install_update(cx))))
+                    .child(square("later")
+                        .child(icon(Glyph::Close, MD, LIGHT))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.update = None;
+                            cx.notify();
+                        }))))
+            })
             .when(outdated, |c| {
                 c.child(
                     row()

@@ -13,6 +13,7 @@ mod mix;
 mod routing;
 mod theme;
 mod ui;
+mod update;
 mod voice;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};

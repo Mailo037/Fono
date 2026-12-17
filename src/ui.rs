@@ -146,6 +146,7 @@ enum ClipAction {
 }
 
 pub struct Studio {
+    update: Option<crate::update::Update>,
     editor: Option<(usize, ClipAction)>,
     hotkeys: Hotkeys,
     bindings: std::collections::HashMap<usize, Shortcut>,
@@ -231,6 +232,7 @@ impl Studio {
             }
         }).detach();
         let mut studio = Self {
+            update: None,
             hotkeys,
             bindings: Default::default(),
             editor: None,
@@ -273,7 +275,37 @@ impl Studio {
         if studio.settings.manual_live || studio.settings.monitor {
             studio.restore(cx);
         }
+        if crate::update::installed() {
+            if std::env::var_os("FONO_UPDATE_FAILED").is_some() {
+                studio.message = Some(t("Update fehlgeschlagen. Bitte erneut versuchen.", "Update failed. Please try again.").into());
+            }
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let result = cx.background_spawn(async { crate::update::check() }).await;
+                    if this.update(cx, |studio, cx| {
+                        if let Ok(update) = result {
+                            studio.update = update;
+                            cx.notify();
+                        }
+                    }).is_err() { break; }
+                    cx.background_executor().timer(Duration::from_secs(12 * 60 * 60)).await;
+                }
+            }).detach();
+        }
         studio
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.setting_up || self.importing || !self.market.saving.is_empty() {
+            self.message = Some(t("Bitte warte, bis der Vorgang fertig ist.", "Wait for the current task to finish.").into());
+        } else if let Some(update) = &self.update {
+            if update.install().is_ok() {
+                cx.quit();
+                return;
+            }
+            self.message = Some(t("Update konnte nicht gestartet werden.", "Could not start the update.").into());
+        }
+        cx.notify();
     }
 
     fn restore(&mut self, cx: &mut Context<Self>) {
