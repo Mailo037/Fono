@@ -44,6 +44,13 @@ try {
         $setup=(Get-Content 'Direct\setup.ps1' -Raw) -replace '[A-F0-9]{64}',$sha
         Set-Content -LiteralPath (Join-Path $stage 'setup.ps1') -Value $setup -Encoding utf8BOM -NoNewline
         if ($Installer) {
+            # Ship the x64 runtime next to Fono so a clean Windows install can start it.
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            $runtime = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' |
+                Sort-Object { (Get-Item -LiteralPath $_).VersionInfo.FileVersionRaw } -Descending |
+                Select-Object -First 1
+            if (!$runtime) { throw 'Weiterverteilbare Visual C++ Laufzeit für x64 fehlt.' }
+            Copy-Item -LiteralPath $runtime -Destination 'target\package\vcruntime140.dll' -Force
             # MSVC embeds absolute __FILE__ strings in native dependencies.
             # Redact only the build profile prefix, preserving both string lengths.
             $bytes = [IO.File]::ReadAllBytes((Resolve-Path 'target\release\fono.exe'))
