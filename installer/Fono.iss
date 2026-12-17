@@ -35,7 +35,7 @@ german.StartupTask=Fono bei der Anmeldung minimiert starten
 english.StartupTask=Start Fono minimized at sign-in
 
 [Files]
-Source: "..\target\release\fono.exe"; DestDir: "{app}"; DestName: "Fono.exe"; Flags: ignoreversion
+Source: "..\target\package\Fono.exe"; DestDir: "{app}"; DestName: "Fono.exe"; Flags: ignoreversion
 Source: "..\target\package\Direct\FonoDirect.dll"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\target\package\Direct\setup.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\Direct\configure.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion

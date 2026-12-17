@@ -44,6 +44,21 @@ try {
         $setup=(Get-Content 'Direct\setup.ps1' -Raw) -replace '[A-F0-9]{64}',$sha
         Set-Content -LiteralPath (Join-Path $stage 'setup.ps1') -Value $setup -Encoding utf8BOM -NoNewline
         if ($Installer) {
+            # MSVC embeds absolute __FILE__ strings in native dependencies.
+            # Redact only the build profile prefix, preserving both string lengths.
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path 'target\release\fono.exe'))
+            $latin = [Text.Encoding]::Latin1
+            $image = $latin.GetString($bytes)
+            $neutral = 'X:\' + ('_' * ($HOME.Length - 3))
+            foreach ($encoding in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
+                $prefix = $latin.GetString($encoding.GetBytes($HOME + '\'))
+                $replacement = $latin.GetString($encoding.GetBytes($neutral + '\'))
+                if ($prefix.Length -ne $replacement.Length -and $image.Contains($prefix)) {
+                    throw 'Build in einem ASCII-Benutzerpfad erforderlich.'
+                }
+                $image = $image.Replace($prefix, $replacement)
+            }
+            [IO.File]::WriteAllBytes((Join-Path $PWD 'target\package\Fono.exe'), $latin.GetBytes($image))
             $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "$([Environment]::GetFolderPath('ProgramFilesX86'))\Inno Setup 6\ISCC.exe") |
                 Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
             if (!$iscc) {throw 'Inno Setup 6 fehlt.'}
