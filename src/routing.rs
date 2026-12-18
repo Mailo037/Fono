@@ -122,6 +122,7 @@ impl Route {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub show_guide: bool,
     pub mic: String,
     pub phones: String,
     pub direct: bool,
@@ -189,6 +190,7 @@ impl Voice {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            show_guide: false,
             mic: String::new(),
             phones: String::new(),
             direct: false,
@@ -218,10 +220,14 @@ impl Settings {
         Ok(crate::data::folder()?.join("fono.json"))
     }
 
+    fn first_run() -> Self {
+        Self { show_guide: true, ..Self::default() }
+    }
+
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
         if !path.try_exists()? {
-            return Ok(Self::default());
+            return Ok(Self::first_run());
         }
         let mut s: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         s.mic_gain = s.mic_gain.min(crate::bus::MAX_GAIN);
@@ -393,6 +399,18 @@ mod tests {
         d.routes[0].capture.id.push('x');
         d.suggest(&mut s);
         assert!(d.validate(&s).is_err());
+    }
+
+    #[test]
+    fn guide_only_opens_for_unfinished_new_profiles() {
+        let mut settings = Settings::first_run();
+        for pending in [true, false] {
+            settings.show_guide = pending;
+            let saved = serde_json::to_vec(&settings).unwrap();
+            assert_eq!(serde_json::from_slice::<Settings>(&saved).unwrap().show_guide, pending);
+        }
+        assert!(Settings::first_run().show_guide);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_guide);
     }
 
     #[test]

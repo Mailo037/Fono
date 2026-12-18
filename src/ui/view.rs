@@ -164,6 +164,7 @@ impl Studio {
                     s.menu = None;
                     s.editor = None;
                     s.message = None;
+                    s.close_panel();
                     s.panel = (!selected).then_some(panel);
                     cx.notify();
                 }))
@@ -353,6 +354,7 @@ impl Studio {
             .child(div().truncate().child(text.to_owned()))
             .child(icon(Glyph::Down, TITLE, SOFT))
             .on_click(cx.listener(move |s, _, _, cx| {
+                s.stop_test();
                 s.menu = Some(which);
                 s.message = None;
                 cx.notify();
@@ -1218,14 +1220,104 @@ impl Studio {
                     .on_click(cx.listener(move |s, _, _, cx| s.apply_filters(draft, cx)))))
     }
 
+    fn guide(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phones = panel == Panel::Headphones;
+        let (choice, device, heading, hint) = if phones {
+            (Choice::Phones, self.devices.phones.iter().find(|d| d.id == self.settings.phones),
+             t("1 von 2 · Kopfhörer", "1 of 2 · Headphones"),
+             t("Stell die Kopfhörer leise und teste den Ping. Du solltest ihn nur dort hören.",
+               "Turn down your headphones and test the ping. You should only hear it there."))
+        } else {
+            (Choice::Mic, self.devices.selectable_mics(self.settings.direct).find(|d| d.id == self.settings.mic),
+             t("2 von 2 · Mikrofon", "2 of 2 · Microphone"),
+             t("Setz die Kopfhörer auf. Starte den Test und sprich kurz. Hörst du dich? Dann kannst du loslegen.",
+               "Put on your headphones. Start the test and speak. If you hear yourself, you’re ready."))
+        };
+        let name = device.map(|d| d.short()).unwrap_or(t("Gerät auswählen", "Choose device"));
+        let test = button("test-device").bg(rgb(TILE)).text_color(rgb(TEXT));
+        let mut body = col().id("guide-body").gap(px(XS))
+            .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
+            .overflow_y_scroll()
+            .child(row().justify_between().flex_none()
+                .child(title(heading))
+                .child(button("skip-guide").child(t("Überspringen", "Skip"))
+                    .on_click(cx.listener(|s, _, _, cx| { s.close_panel(); cx.notify(); }))))
+            .child(label(hint).text_color(rgb(LIGHT)).flex_none())
+            .child(row().flex_none().id("guide-selector").child(self.select(choice, name, cx)));
+        if phones {
+            body = body.child(test.child(t("Ping abspielen", "Play ping"))
+                .on_click(cx.listener(|s, _, _, cx| { s.test_output(); cx.notify(); })))
+                .child(label(t("Kein Ton? Prüfe das Gerät und die Soundboard-Lautstärke.",
+                    "No sound? Check the device and soundboard volume.")).flex_none())
+                .child(button("next").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
+                    .child(t("Weiter zum Mikrofon", "Next: microphone"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.stop_test();
+                        s.message = None;
+                        s.panel = Some(Panel::Microphone);
+                        cx.notify();
+                    })));
+        } else {
+            body = body.child(row().gap(px(XS)).flex_none()
+                .child(test.child(if self.test_monitor {
+                    t("Test stoppen", "Stop test")
+                } else if self.monitor {
+                    t("Mithören aktiv", "Monitor on")
+                } else { t("Stimme testen", "Test voice") })
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if s.test_monitor {
+                        s.stop_test();
+                    } else if !s.monitor && !s.live() {
+                        s.monitor = true;
+                        s.start(false, cx);
+                        s.test_monitor = s.monitor;
+                    }
+                    cx.notify();
+                })))
+                .child(meter(self.meter)))
+                .child(label(if self.muted {
+                    t("Dein Mikrofon ist in Fono stummgeschaltet.", "Your mic is muted in Fono.")
+                } else {
+                    t("Für lokale Sounds brauchst du keine Zusatzsoftware.",
+                      "Local sounds need no extra software.")
+                }).flex_none())
+                .child(row().justify_between().flex_none()
+                    .child(button("back").child(t("Zurück", "Back"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.stop_test();
+                            s.message = None;
+                            s.panel = Some(Panel::Headphones);
+                            cx.notify();
+                        })))
+                    .child(button("chat").bg(rgb(TILE)).child(t("Discord einrichten", "Set up Discord"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.close_panel();
+                            s.panel = Some(Panel::Help);
+                            cx.notify();
+                        })))
+                    .child(button("finish").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
+                        .child(t("Zum Soundboard", "Soundboard"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.close_panel();
+                            s.tab = Tab::Board;
+                            cx.notify();
+                        }))));
+        }
+        body
+    }
+
     fn app_panel(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> Div {
         let close = |s: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-            s.panel = None;
+            s.close_panel();
             cx.notify();
         };
         let (heading, glyph, body) = match panel {
             Panel::Filters(draft) => (
                 t("Filter", "Filters"), Glyph::Sliders, self.filter_panel(draft, cx).into_any_element()
+            ),
+            Panel::Headphones | Panel::Microphone => (
+                t("Willkommen bei Fono", "Welcome to Fono"), Glyph::Mark,
+                self.guide(panel, window, cx).into_any_element()
             ),
             Panel::Help => {
                 let step = |heading: &'static str, text: &'static str| {
@@ -1236,15 +1328,32 @@ impl Studio {
                 let steps = col().id("help-steps")
                     .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
                     .overflow_y_scroll().gap(px(SM))
+                    .child(button("guide").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
+                        .child(t("Kopfhörer und Mikrofon testen", "Test headphones and mic"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if s.live() || s.settings.manual_live || s.settings.auto_discord {
+                                s.message = Some(t("Beende zuerst den Anruf und stoppe Mix und Discord-Automatik.",
+                                    "End your call and stop the mix and Discord automation first.").into());
+                            } else {
+                                s.panel = Some(Panel::Headphones);
+                            }
+                            cx.notify();
+                        })))
                     .child(step(t("1. Geräte wählen", "1. Choose devices"),
                         t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“.",
                           "Choose your mic and headphones. In the Discord row, select Same as mic.")))
+                    .child(step(t("Vor der Installation", "Before installing"),
+                        t("Equalizer APO 1.4.2 deaktiviert Protected AudioDG systemweit bis zur Deinstallation. Das kann geschützte Medien betreffen. Sichere vorhandene Filter.",
+                          "Equalizer APO 1.4.2 disables Protected AudioDG system-wide until uninstalled. This may affect protected media. Back up existing filters.")))
+                    .child(button("apo").bg(rgb(TILE))
+                        .child(t("Equalizer APO herunterladen ↗", "Download Equalizer APO ↗"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://sourceforge.net/projects/equalizerapo/files/1.4.2/"))))
                     .child(step(t("2. Mikrofon einrichten", "2. Set up your mic"),
                         t("Installiere Equalizer APO separat. Klicke in Fono auf „Einrichten“. Wähle im Device Selector unter „Aufnahmegeräte“ nur dein Mikrofon und bestätige mit OK.",
                           "Install Equalizer APO separately. Click Set up in Fono. In Device Selector, select only your mic under Capture devices and click OK.")))
                     .child(step(t("3. In Discord testen", "3. Test in Discord"),
-                        t("Wähle in Discord dasselbe Eingabegerät. Klicke auf „Mix starten“ und spiele bei „Live · Direkt“ einen Sound vom Soundboard ab.",
-                          "Select the same input in Discord. Click Start mix and play a sound from the soundboard once you see Live · Direct.")))
+                        t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
+                          "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
                     .child(step(t("Nur du hörst den Sound?", "Only you can hear it?"),
                         t("Schalte in Discord „Systemeingabeverarbeitung umgehen“ aus. Aktiviere die Audioverbesserungen für das Mikrofon in Windows. Das Vorhören im Markt läuft nur über Kopfhörer.",
                           "Turn off Bypass system input processing in Discord. Enable audio enhancements for your mic in Windows. Market previews only play through headphones.")))

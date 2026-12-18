@@ -4,6 +4,8 @@
 
 **[Fono für Windows herunterladen](https://github.com/Mailo037/Fono/releases/latest)** · [Einrichten](SETUP.md) · [Bedienung](Anleitung.md)
 
+Nach der Installation führt dich ein kurzer Assistent durch Kopfhörer-, Mikrofon- und Hörtest.
+
 Windows 10 und 11 · x64 · Deutsch und Englisch
 
 ## Vom ersten Sound bis zum Sprachchat

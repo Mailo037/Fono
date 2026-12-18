@@ -1,5 +1,9 @@
 # Fono einrichten
 
+## Nach der Installation
+
+Beim ersten Start öffnet Fono automatisch einen kurzen Assistenten. Wähle Kopfhörer und Mikrofon, spiele den **Ping** ab und teste anschließend **Mithören**. Über **Überspringen** wechselst du direkt zum Soundboard. Über **?** lässt sich die Anleitung später erneut öffnen.
+
 [Produkt](README.md) · [Bedienung](Anleitung.md) · [Updates](docs/UPDATES.md)
 
 ## 1. Installieren und lokal testen

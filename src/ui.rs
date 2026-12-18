@@ -242,6 +242,8 @@ enum ClipAction {
 enum Panel {
     Filters(Filters),
     Help,
+    Headphones,
+    Microphone,
     Info,
 }
 
@@ -256,6 +258,8 @@ enum UpdateStatus {
 pub struct Studio {
     update_status: UpdateStatus,
     panel: Option<Panel>,
+    test_ping: Option<Preview>,
+    test_monitor: bool,
     update: Option<crate::update::Update>,
     editor: Option<(usize, ClipAction)>,
     hotkeys: Hotkeys,
@@ -328,7 +332,9 @@ impl Studio {
             }
         }).detach();
         let mut studio = Self {
-            panel: None,
+            panel: settings.show_guide.then_some(Panel::Headphones),
+            test_ping: None,
+            test_monitor: false,
             update_status: UpdateStatus::Idle,
             update: None,
             hotkeys,
@@ -385,6 +391,41 @@ impl Studio {
             }).detach();
         }
         studio
+    }
+
+    fn stop_test(&mut self) {
+        self.test_ping = None;
+        if std::mem::take(&mut self.test_monitor) && self.monitor {
+            self.monitor = false;
+            if self.live() {
+                self.apply_monitor();
+            } else {
+                self.stop();
+            }
+        }
+    }
+
+    fn close_panel(&mut self) {
+        self.stop_test();
+        if matches!(self.panel, Some(Panel::Headphones | Panel::Microphone))
+            && self.settings.show_guide
+        {
+            self.settings.show_guide = false;
+            self.save();
+        }
+        self.panel = None;
+    }
+
+    fn test_output(&mut self) {
+        self.test_ping = None;
+        self.message = None;
+        let ping = self.pads.iter().find(|p| p.names == Some(("Ping", "Ping")))
+            .and_then(|p| p.pcm.clone())
+            .unwrap_or_else(|| clips::cues().remove(0).1);
+        match Preview::start(&self.devices, &self.settings, ping) {
+            Ok(player) => self.test_ping = Some(player),
+            Err(e) => self.message = Some(e.to_string()),
+        }
     }
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
@@ -1402,10 +1443,17 @@ impl Studio {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         if let Some(panel) = self.panel {
+            if self.menu.is_some() {
+                if key == "escape" && !event.is_held {
+                    self.menu = None;
+                    cx.notify();
+                }
+                return;
+            }
             if let Panel::Filters(filters) = panel && key == "enter" && !event.is_held {
                 self.apply_filters(filters, cx);
             } else if key == "escape" && !event.is_held {
-                self.panel = None;
+                self.close_panel();
                 cx.notify();
             }
             return;
