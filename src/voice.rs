@@ -8,6 +8,14 @@ pub const FRAME: usize = DenoiseState::FRAME_SIZE;
 /// Lowest gate threshold in dB. The stored gate value is added to this.
 pub const GATE_FLOOR: i32 = -80;
 pub const GATE_RANGE: u32 = 60;
+pub const PITCH_MIN: i32 = -12;
+pub const PITCH_MAX: i32 = 12;
+
+const PITCH_BUF: usize = 8192;
+const PITCH_MASK: usize = PITCH_BUF - 1;
+const PITCH_MIN_DELAY: f32 = 4.0;
+const ECHO_BUF: usize = 65536;
+const ECHO_MASK: usize = ECHO_BUF - 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Params {
@@ -18,6 +26,12 @@ pub struct Params {
     pub highpass: bool,
     /// Compressor strength 0..=100.
     pub compress: Option<u32>,
+    /// Pitch shift in semitones. Zero means bypass.
+    pub pitch: i32,
+    /// Echo/reverb amount 0..=100.
+    pub echo: Option<u32>,
+    /// Echo duration 0..=100, mapped to a short-to-long delay.
+    pub echo_duration: Option<u32>,
 }
 
 impl Params {
@@ -25,25 +39,34 @@ impl Params {
         let flags = self.denoise.is_some() as u32
             | (self.gate.is_some() as u32) << 1
             | (self.highpass as u32) << 2
-            | (self.compress.is_some() as u32) << 3;
+            | (self.compress.is_some() as u32) << 3
+            | ((self.pitch != 0) as u32) << 4
+            | (self.echo.is_some() as u32) << 5
+            | (self.echo_duration.is_some() as u32) << 6;
+        let pitch = self.pitch.clamp(PITCH_MIN, PITCH_MAX);
         [
             flags,
-            self.denoise.unwrap_or(0),
-            self.gate.unwrap_or(0),
-            self.compress.unwrap_or(0),
+            self.denoise.unwrap_or(0) | (self.echo_duration.unwrap_or(50) << 8),
+            self.gate.unwrap_or(0) | (self.echo.unwrap_or(0) << 8),
+            self.compress.unwrap_or(0) | ((pitch + 128) as u32) << 8,
         ]
     }
     pub fn unpack(w: [u32; 4]) -> Self {
         let on = |bit: u32, value: u32, max: u32| (w[0] & bit != 0).then_some(value.min(max));
         Self {
-            denoise: on(1, w[1], 100),
-            gate: on(2, w[2], GATE_RANGE),
+            denoise: on(1, w[1] & 0xff, 100),
+            gate: on(2, w[2] & 0xff, GATE_RANGE),
             highpass: w[0] & 4 != 0,
-            compress: on(8, w[3], 100),
+            compress: on(8, w[3] & 0xff, 100),
+            pitch: if w[0] & 16 != 0 {
+                (((w[3] >> 8) & 0xff) as i32 - 128).clamp(PITCH_MIN, PITCH_MAX)
+            } else { 0 },
+            echo: on(32, (w[2] >> 8) & 0xff, 100),
+            echo_duration: on(64, (w[1] >> 8) & 0xff, 100),
         }
     }
     pub fn active(&self) -> bool {
-        self.denoise.is_some() || self.gate.is_some() || self.highpass || self.compress.is_some()
+        self.denoise.is_some() || self.gate.is_some() || self.highpass || self.compress.is_some() || self.pitch != 0 || self.echo.is_some()
     }
 }
 
@@ -90,6 +113,22 @@ fn smoothing(rate: f32, seconds: f32) -> f32 {
     1. - (-1. / (seconds * rate)).exp()
 }
 
+#[inline]
+fn read_hermite(buf: &[f32], pos: f32) -> f32 {
+    let mask = buf.len() - 1;
+    let i = pos.floor() as isize;
+    let t = pos - i as f32;
+    let y0 = buf[(i - 1) as usize & mask];
+    let y1 = buf[i as usize & mask];
+    let y2 = buf[(i + 1) as usize & mask];
+    let y3 = buf[(i + 2) as usize & mask];
+    let c0 = y1;
+    let c1 = 0.5 * (y2 - y0);
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    ((c3 * t + c2) * t + c1) * t + c0
+}
+
 pub struct Chain {
     params: Params,
     rate: f32,
@@ -116,6 +155,13 @@ pub struct Chain {
     rms: f32,
     attack: f32,
     release: f32,
+    pitch_buffer: Box<[f32]>,
+    pitch_write: usize,
+    pitch_phase: f32,
+    pitch_base: [f32; 2],
+    echo_buffer: Box<[f32]>,
+    echo_index: usize,
+    echo_delay: f32,
 }
 
 impl Chain {
@@ -144,6 +190,13 @@ impl Chain {
             rms: 0.,
             attack: 0.,
             release: 0.,
+            pitch_buffer: vec![0.; PITCH_BUF].into_boxed_slice(),
+            pitch_write: 0,
+            pitch_phase: 0.,
+            pitch_base: [PITCH_MIN_DELAY; 2],
+            echo_buffer: vec![0.; ECHO_BUF].into_boxed_slice(),
+            echo_index: 0,
+            echo_delay: 0.,
         };
         chain.set_rate(rate as f32);
         chain
@@ -184,6 +237,17 @@ impl Chain {
         }
         if params.compress.is_some() && self.params.compress.is_none() {
             self.comp_db = 0.;
+        }
+        if params.pitch != 0 && self.params.pitch == 0 {
+            self.pitch_buffer.fill(0.);
+            self.pitch_write = 0;
+            self.pitch_phase = 0.;
+            self.pitch_base = [PITCH_MIN_DELAY; 2];
+        }
+        if params.echo.is_none() && self.params.echo.is_some() {
+            self.echo_buffer.fill(0.);
+            self.echo_index = 0;
+            self.echo_delay = 0.;
         }
         if params.highpass && !self.params.highpass {
             self.highpass.z1 = 0.;
@@ -255,7 +319,90 @@ impl Chain {
             self.comp_db += (target - self.comp_db) * speed;
             v *= 10f32.powf(self.comp_db / 20.);
         }
+        if p.pitch != 0 {
+            // Dual-tap Hann-windowed delay-line pitch shifter with phase-aligned
+            // grain wraps so read heads never overtake the write pointer or click.
+            let window = (0.040 * self.rate).clamp(256.0, 3072.0);
+            let ratio = 2f32.powf(p.pitch as f32 / 12.);
+            let delta = (1.0 - ratio) / window;
+            let write = self.pitch_write;
+            self.pitch_buffer[write] = v;
+
+            let prev_a = self.pitch_phase;
+            let prev_b = (prev_a + 0.5).rem_euclid(1.0);
+            let next_a_raw = prev_a + delta;
+            let next_a = next_a_raw.rem_euclid(1.0);
+            let next_b_raw = prev_b + delta;
+            let next_b = next_b_raw.rem_euclid(1.0);
+
+            if next_a_raw < 0.0 || next_a_raw >= 1.0 {
+                let ref_delay = self.pitch_base[1] + next_b * window;
+                self.pitch_base[0] = self.align_pitch_base(ref_delay, next_a * window);
+            }
+            if next_b_raw < 0.0 || next_b_raw >= 1.0 {
+                let ref_delay = self.pitch_base[0] + next_a * window;
+                self.pitch_base[1] = self.align_pitch_base(ref_delay, next_b * window);
+            }
+            self.pitch_phase = next_a;
+
+            let delay_a = self.pitch_base[0] + next_a * window;
+            let delay_b = self.pitch_base[1] + next_b * window;
+            let w_a = 0.5 - 0.5 * (TAU * next_a).cos();
+            let w_b = 1.0 - w_a;
+            let s_a = read_hermite(&self.pitch_buffer, write as f32 - delay_a);
+            let s_b = read_hermite(&self.pitch_buffer, write as f32 - delay_b);
+            v = s_a * w_a + s_b * w_b;
+            self.pitch_write = (write + 1) & PITCH_MASK;
+        }
+        if let Some(amount) = p.echo {
+            let duration = p.echo_duration.unwrap_or(50) as f32 * 0.01;
+            let target_delay = ((0.08 + duration * 0.72) * self.rate)
+                .clamp(1.0, (ECHO_BUF - 2) as f32);
+            if self.echo_delay <= 0. {
+                self.echo_delay = target_delay;
+            } else {
+                self.echo_delay += (target_delay - self.echo_delay) * 0.002;
+            }
+            let pos = self.echo_index as f32 - self.echo_delay;
+            let i = pos.floor() as isize;
+            let frac = pos - i as f32;
+            let a = self.echo_buffer[i as usize & ECHO_MASK];
+            let b = self.echo_buffer[(i + 1) as usize & ECHO_MASK];
+            let delayed = a + (b - a) * frac;
+            let level = amount as f32 * 0.01;
+            self.echo_buffer[self.echo_index] = v + delayed * (0.28 * level);
+            v += delayed * (0.55 * level);
+            self.echo_index = (self.echo_index + 1) & ECHO_MASK;
+        }
         v
+    }
+
+    fn align_pitch_base(&self, ref_delay: f32, target_offset: f32) -> f32 {
+        let max_lag = ((0.012 * self.rate) as isize).clamp(32, 1024);
+        let ref_start = self.pitch_write as isize - ref_delay.round() as isize;
+        let cand_start = self.pitch_write as isize - (PITCH_MIN_DELAY + target_offset).round() as isize;
+        let mut best_lag = 0isize;
+        let mut best_score = f32::NEG_INFINITY;
+        let mut lag = 0isize;
+        while lag <= max_lag {
+            let mut dot = 0.0f32;
+            let mut energy = 1e-12f32;
+            let mut k = 0isize;
+            while k < 64 {
+                let a = self.pitch_buffer[(ref_start - k) as usize & PITCH_MASK];
+                let b = self.pitch_buffer[(cand_start - lag - k) as usize & PITCH_MASK];
+                dot += a * b;
+                energy += b * b;
+                k += 2;
+            }
+            let score = dot / energy.sqrt();
+            if score > best_score {
+                best_score = score;
+                best_lag = lag;
+            }
+            lag += 4;
+        }
+        PITCH_MIN_DELAY + best_lag as f32
     }
 }
 
@@ -270,10 +417,17 @@ mod tests {
             gate: Some(25),
             highpass: true,
             compress: None,
+            pitch: 0,
+            echo: None,
+            echo_duration: None,
         };
         assert_eq!(Params::unpack(p.pack()), p);
         assert_eq!(Params::unpack([0; 4]), Params::default());
         assert_eq!(Params::unpack([15, 999, 999, 999]).gate, Some(GATE_RANGE));
+        let pitched = Params { pitch: -7, ..Default::default() };
+        assert_eq!(Params::unpack(pitched.pack()), pitched);
+        let echoed = Params { gate: Some(12), echo: Some(80), compress: Some(35), ..Default::default() };
+        assert_eq!(Params::unpack(echoed.pack()), echoed);
         let mut c = Chain::new(48000);
         for x in [0.5, -0.25, 0.125] {
             assert_eq!(c.process(x), x);
@@ -357,5 +511,65 @@ mod tests {
             }
         }
         assert!(output < input * 0.5, "{output} vs {input}");
+    }
+
+    #[test]
+    fn pitch_shift_is_continuous_and_shifts_frequency() {
+        let rate = 48000f32;
+        for semitones in [-5, 5, 12] {
+            let mut c = Chain::new(rate as u32);
+            c.set(Params {
+                pitch: semitones,
+                ..Default::default()
+            });
+            let freq = 220f32;
+            let expected_ratio = 2f32.powf(semitones as f32 / 12.);
+            let max_step = 0.5 * (TAU * freq * expected_ratio / rate) * 2.5;
+            let mut prev = 0f32;
+            let mut crossings = 0usize;
+            let mut max_jump = 0f32;
+            for i in 0..48000 {
+                let x = 0.5 * (TAU * freq * i as f32 / rate).sin();
+                let y = c.process(x);
+                assert!(y.is_finite());
+                if i > 4800 {
+                    max_jump = max_jump.max((y - prev).abs());
+                    if prev <= 0. && y > 0. {
+                        crossings += 1;
+                    }
+                }
+                prev = y;
+            }
+            let measured = crossings as f32 / 0.9;
+            let expected = freq * expected_ratio;
+            assert!(
+                max_jump < max_step,
+                "pitch {semitones}: click/jump {max_jump} > {max_step}"
+            );
+            assert!(
+                (measured - expected).abs() < expected * 0.1,
+                "pitch {semitones}: measured {measured} Hz vs expected {expected} Hz"
+            );
+        }
+    }
+
+    #[test]
+    fn echo_repeats_at_long_duration() {
+        let mut c = Chain::new(48000);
+        c.set(Params {
+            echo: Some(100),
+            echo_duration: Some(100),
+            ..Default::default()
+        });
+        let mut delayed_peak = 0f32;
+        for i in 0..48000 {
+            let x = if i == 100 { 0.8 } else { 0. };
+            let y = c.process(x);
+            // 0.80 s = 38400 samples -> impulse at 100 repeats at 38500.
+            if (38480..=38520).contains(&i) {
+                delayed_peak = delayed_peak.max(y.abs());
+            }
+        }
+        assert!(delayed_peak > 0.3, "expected long echo repeat, got {delayed_peak}");
     }
 }

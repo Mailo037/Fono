@@ -18,8 +18,9 @@ pub const PATH: &str = r"C:\ProgramData\FonoAudio\clips-v1.dat";
 const SAMPLES: usize = 16384;
 pub const SIZE: usize = size_of::<Page>();
 /// Written by the effect on every acknowledgement. Version 2 adds voice
-/// effects, version 3 raises the microphone gain limit.
-pub const EFFECT_VERSION: u32 = 3;
+/// effects, version 3 raises the microphone gain limit, version 4 adds pitch
+/// and echo effects.
+pub const EFFECT_VERSION: u32 = 4;
 /// Highest microphone gain in percent. The effect's limiter catches peaks.
 pub const MAX_GAIN: u32 = 500;
 #[repr(C, align(64))]
@@ -137,6 +138,14 @@ impl Writer {
     }
     pub fn publish(&self, gain: u32, voice: [u32; 4]) {
         let page = self.map.page();
+        // Keep older installed DLLs (< v4) from reading pitch/echo upper bytes
+        // as maxed-out denoise/gate/compress levels before the user updates.
+        let ver = page.version.load(Relaxed);
+        let voice = if ver != 0 && ver < EFFECT_VERSION {
+            [voice[0] & 0x0f, voice[1] & 0xff, voice[2] & 0xff, voice[3] & 0xff]
+        } else {
+            voice
+        };
         for (field, value) in page.voice.iter().zip(voice) {
             field.store(value, Relaxed);
         }

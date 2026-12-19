@@ -60,6 +60,7 @@ impl Limiter {
 struct Voice {
     id: usize,
     clip: Arc<Clip>,
+    gain: f32,
     position: f64,
 }
 
@@ -135,11 +136,12 @@ impl Controls {
         !self.events.is_empty() || self.active.iter().any(|slot| slot.load(Relaxed) != 0)
     }
 
-    pub fn play(&self, id: usize, clip: Arc<Clip>) {
+    pub fn play(&self, id: usize, clip: Arc<Clip>, gain: u32) {
         self.collect();
         self.events.force_push(Event::Toggle(Voice {
             id,
             clip,
+            gain: gain.min(100) as f32 * 0.01,
             position: 0.,
         }));
     }
@@ -255,7 +257,7 @@ impl Mixer {
         for i in 0..VOICES {
             if let Some(voice) = &mut self.voices[i] {
                 if let Some(value) = voice.clip.read(voice.position) {
-                    clips += value;
+                    clips += value * voice.gain;
                     voice.position += voice.clip.rate as f64 / self.rate;
                 } else {
                     self.remove(i);
@@ -433,8 +435,8 @@ mod tests {
     #[test]
     fn progress_tracks_each_clip_at_its_own_rate() {
         let (c, mut m) = setup();
-        c.play(1, clip(0.25));
-        c.play(2, Arc::new(Clip { samples: vec![0.; 1024].into(), rate: 24000 }));
+        c.play(1, clip(0.25), 100);
+        c.play(2, Arc::new(Clip { samples: vec![0.; 1024].into(), rate: 24000 }), 100);
         m.begin();
         for _ in 0..512 {
             m.sample(0.);
@@ -450,7 +452,7 @@ mod tests {
         }
         m.finish();
         assert_eq!(c.progress(1), None);
-        c.play(1, clip(0.25));
+        c.play(1, clip(0.25), 100);
         m.begin();
         assert_eq!(c.progress(1), Some(0.));
     }
@@ -458,7 +460,7 @@ mod tests {
     #[test]
     fn direct_bus_contains_only_clips_and_monitor_uses_capture_once() {
         let (c, mut m) = setup();
-        c.play(1, clip(0.25));
+        c.play(1, clip(0.25), 100);
         m.begin();
         for _ in 0..96 {
             assert_eq!(m.direct_sample(0.75), (0., 0.));
@@ -479,7 +481,7 @@ mod tests {
     #[test]
     fn monitor_off_does_not_change_live_mix() {
         let (c, mut mixer) = setup();
-        c.play(1, clip(0.25));
+        c.play(1, clip(0.25), 100);
         mixer.begin();
         advance(&mut mixer, 0.5);
         assert_eq!(mixer.sample(0.5), (0.75, 0.));
@@ -494,8 +496,8 @@ mod tests {
     #[test]
     fn removing_one_clip_preserves_other_and_cancels_pending_play() {
         let (c, mut mixer) = setup();
-        c.play(1, clip(0.5));
-        c.play(2, clip(0.25));
+        c.play(1, clip(0.5), 100);
+        c.play(2, clip(0.25), 100);
         c.stop_clip(1);
         mixer.begin();
         assert!(!c.playing(1));
@@ -508,8 +510,8 @@ mod tests {
     #[test]
     fn clip_overlap_mute_stop_and_meter() {
         let (c, mut mixer) = setup();
-        c.play(1, clip(0.5));
-        c.play(2, clip(0.25));
+        c.play(1, clip(0.5), 100);
+        c.play(2, clip(0.25), 100);
         mixer.begin();
         advance(&mut mixer, 0.125);
         assert_eq!(mixer.sample(0.125).0, 0.875);
@@ -519,7 +521,7 @@ mod tests {
         mixer.begin();
         advance(&mut mixer, -0.9);
         assert_eq!(mixer.sample(-0.9).0, 0.75);
-        c.play(1, clip(0.5));
+        c.play(1, clip(0.5), 100);
         mixer.begin();
         advance(&mut mixer, 0.);
         assert_eq!(mixer.sample(0.).0, 0.25);
@@ -539,6 +541,7 @@ mod tests {
                 samples: Box::new([0., 0.5]),
                 rate: 24000,
             }),
+            100,
         );
         mixer.begin();
         for i in 0..96 {

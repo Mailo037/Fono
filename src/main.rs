@@ -39,6 +39,7 @@ fn main() {
                 focus: !startup,
                 titlebar: Some(TitlebarOptions {
                     title: Some("Fono".into()),
+                    // Fono draws its own bar. The title stays for the taskbar.
                     appears_transparent: true,
                     ..Default::default()
                 }),

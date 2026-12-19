@@ -6,7 +6,7 @@
 
 | Aktion | Wirkung |
 | --- | --- |
-| **Mithören** | Du hörst deine Stimme auf dem gewählten Kopfhörer. Das ändert den laufenden Mix für andere nicht. |
+| **Mithören** | Du hörst deine Stimme auf dem gewählten Kopfhörer. Das ändert den laufenden Mix für andere nicht. Windows-Prozess-Aufnahmen wie die Bildschirmübertragung mit Ton in Discord blenden diesen Ton automatisch aus. |
 | **Soundboard** | Bei aktivem Mix geht der Clip in den gewählten Audioweg. Bei gestopptem Mix hörst nur du ihn. |
 | **Marktplatz** | Vorhören läuft immer nur auf deinem Kopfhörer. |
 | **Mikrofon ausschalten** | Schaltet deine Stimme im aktiven Mix stumm. Clips laufen weiter. |
@@ -16,7 +16,7 @@ Für eine sichere Stummschaltung schalte das Mikrofon am Gerät oder in der Ziel
 
 ## Soundboard
 
-- **Abspielen** – Klicke einen Sound an oder drücke im fokussierten Soundboard **1–9**. Erneutes Drücken stoppt den Clip. Bis zu acht Sounds können gleichzeitig laufen. **Alle stoppen** oder **Esc** beendet die Wiedergabe.
+- **Abspielen** – Klicke einen Sound an oder drücke im fokussierten Soundboard **1–9**. Erneutes Drücken stoppt den Clip. Bis zu acht Sounds können gleichzeitig laufen, wenn du das so einstellst. **Alle stoppen** oder **Esc** beendet die Wiedergabe. Über **Abspielen** neben den Tabs legst du fest, ob ein Klick den vorherigen Sound ablöst, beide zusammen laufen oder nur der laufende Sound stoppt.
 - **Ansicht** – Das Symbol neben **+ Clip** wechselt zwischen Liste und Kacheln. Die grüne Fläche zeigt den Fortschritt. Fono merkt sich die Ansicht für Soundboard und Marktplatz getrennt.
 - **Import** – Nutze **+ Clip**, ziehe Dateien ins Fenster oder kopiere sie im Explorer und drücke **Strg+V**. Lokale Dateien bleiben am ursprünglichen Ort. Unterstützt werden WAV, MP3, FLAC, Ogg/Vorbis, M4A und AAC. Pro Datei gelten maximal 64 MiB, 120 Sekunden und sechs Millionen Mono-Samples.
 - **Kürzel** – Öffne **Rechtsklick oder ••• → Tastenkürzel festlegen**. Drücke z. B. **F8**, **Strg+K**, **Alt+7** oder **Strg+Leertaste**. Bestätige mit **Speichern** oder der Eingabetaste. Windows reserviert das Kürzel auch bei minimiertem Fenster. Vermeide Kombinationen, die du in anderen Apps brauchst. **Kürzel entfernen** gibt sie frei.
@@ -32,6 +32,7 @@ Für einen direkten Link von uwupad.me (`/sound/…`) oder Myinstants (`/instant
 ## Stimme und Pegel
 
 Öffne **Stimme** und schalte **Mithören** zum Vergleichen ein. Die Effekte wirken bei aktivem Mix oder Mithören.
+Die Presets sind auch beim Mithören hörbar. **Zurücksetzen** stellt die Stimmeinstellungen wieder her, die vor dem ersten gewählten Preset aktiv waren.
 
 | Effekt | Wann er hilft |
 | --- | --- |

@@ -39,6 +39,7 @@ pub const BASE: u32 = 0x18191c;
 pub const FIELD: u32 = 0x222328;
 pub const TILE: u32 = 0x282a30;
 pub const HOVER: u32 = 0x34363e;
+pub const CLOSE_HOVER: u32 = 0xc42b1c;
 pub const BOUNDARY: u32 = 0x313237;
 pub const TRACK: u32 = 0x494c54;
 pub const TEXT: u32 = 0xf1f2f4;

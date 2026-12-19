@@ -130,6 +130,9 @@ pub struct Settings {
     pub mic_gain: u32,
     pub monitor_gain: u32,
     pub clip_gain: u32,
+    /// Individual soundboard levels, keyed by the clip identity used for shortcuts.
+    pub clip_volumes: std::collections::BTreeMap<String, u32>,
+    pub playback: Playback,
     pub board_tiles: bool,
     pub market_tiles: bool,
     pub auto_discord: bool,
@@ -146,6 +149,31 @@ pub struct Settings {
     pub english: Option<bool>,
 }
 
+/// What a soundboard click does when another clip is already playing.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub enum Playback {
+    Replace,
+    Overlay,
+    Stop,
+}
+
+impl Default for Playback {
+    fn default() -> Self { Self::Replace }
+}
+
+impl Playback {
+    /// Whether a click stops all sounds, and whether it then plays the clicked one.
+    /// `busy`: any sound is playing. `again`: the clicked one is.
+    pub fn click(self, busy: bool, again: bool) -> (bool, bool) {
+        match self {
+            Self::Replace => (busy, !again),
+            // The mixer stops a clip that is played again.
+            Self::Overlay => (false, true),
+            Self::Stop => (busy, !busy),
+        }
+    }
+}
+
 /// Voice effects. Each keeps its level while switched off.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
@@ -157,6 +185,10 @@ pub struct Voice {
     pub highpass: bool,
     pub compress: bool,
     pub compress_level: u32,
+    pub pitch: i32,
+    pub echo: bool,
+    pub echo_level: u32,
+    pub echo_duration: u32,
 }
 
 impl Default for Voice {
@@ -169,6 +201,10 @@ impl Default for Voice {
             highpass: false,
             compress: false,
             compress_level: 50,
+            pitch: 0,
+            echo: false,
+            echo_level: 50,
+            echo_duration: 50,
         }
     }
 }
@@ -180,6 +216,9 @@ impl Voice {
             gate: self.gate.then_some(self.gate_level),
             highpass: self.highpass,
             compress: self.compress.then_some(self.compress_level),
+            pitch: self.pitch.clamp(crate::voice::PITCH_MIN, crate::voice::PITCH_MAX),
+            echo: self.echo.then_some(self.echo_level),
+            echo_duration: self.echo.then_some(self.echo_duration),
         }
     }
     pub fn any(&self) -> bool {
@@ -198,6 +237,8 @@ impl Default for Settings {
             mic_gain: 100,
             monitor_gain: 35,
             clip_gain: 75,
+            clip_volumes: Default::default(),
+            playback: Playback::default(),
             board_tiles: true,
             market_tiles: false,
             auto_discord: false,
@@ -233,9 +274,13 @@ impl Settings {
         s.mic_gain = s.mic_gain.min(crate::bus::MAX_GAIN);
         s.monitor_gain = s.monitor_gain.min(100);
         s.clip_gain = s.clip_gain.min(100);
+        s.clip_volumes.values_mut().for_each(|volume| *volume = (*volume).min(100));
         s.voice.denoise_level = s.voice.denoise_level.min(100);
         s.voice.gate_level = s.voice.gate_level.min(crate::voice::GATE_RANGE);
         s.voice.compress_level = s.voice.compress_level.min(100);
+        s.voice.pitch = s.voice.pitch.clamp(crate::voice::PITCH_MIN, crate::voice::PITCH_MAX);
+        s.voice.echo_level = s.voice.echo_level.min(100);
+        s.voice.echo_duration = s.voice.echo_duration.min(100);
         Ok(s)
     }
 
@@ -352,6 +397,18 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_click_stops_or_plays() {
+        for mode in [Playback::Replace, Playback::Overlay, Playback::Stop] {
+            assert_eq!(mode.click(false, false), (false, true));
+        }
+        assert_eq!(Playback::Replace.click(true, false), (true, true));
+        assert_eq!(Playback::Replace.click(true, true), (true, false));
+        assert_eq!(Playback::Overlay.click(true, false), (false, true));
+        assert_eq!(Playback::Stop.click(true, false), (true, false));
+        assert_eq!(Playback::Stop.click(true, true), (true, false));
+    }
     fn endpoint(name: &str, input: bool) -> Endpoint {
         Endpoint {
             name: name.into(),
@@ -419,6 +476,7 @@ mod tests {
             serde_json::from_str(r#"{"mic":"speedlink","mic_gain":150}"#).unwrap();
         assert!(!legacy.monitor && !legacy.manual_live && !legacy.direct);
         assert!(legacy.board_tiles && !legacy.market_tiles);
+        assert_eq!(legacy.playback, Playback::Replace);
         assert!(legacy.shortcuts.is_empty() && legacy.downloads.is_empty());
         let key = crate::hotkeys::Shortcut::parse("f8", Default::default()).unwrap();
         let settings = Settings {

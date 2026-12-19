@@ -155,7 +155,6 @@ impl Studio {
                 .id(id)
                 .w(px(CAPTION_BUTTON))
                 .h_full()
-                .rounded(px(RAD))
                 .cursor_pointer()
                 .when(selected, |v| v.bg(rgb(TILE)))
                 .hover(|v| v.bg(rgb(HOVER)))
@@ -169,13 +168,12 @@ impl Studio {
                     cx.notify();
                 }))
         };
-        let control = |glyph, area| {
+        let control = |glyph, area, close| {
             center()
                 .w(px(CAPTION_BUTTON))
-                    .rounded(px(RAD))
                 .h_full()
                 .window_control_area(area)
-                .hover(|v| v.bg(rgb(HOVER)))
+                .hover(move |v| v.bg(rgb(if close { CLOSE_HOVER } else { HOVER })))
                 .child(icon(glyph, TITLE, LIGHT))
         };
         row()
@@ -247,7 +245,6 @@ impl Studio {
                 center()
                     .id("language")
                     .w(px(CAPTION_BUTTON))
-                    .rounded(px(RAD))
                     .h_full()
                     .cursor_pointer()
                     .hover(|v| v.bg(rgb(HOVER)))
@@ -259,7 +256,7 @@ impl Studio {
                         s.set_english(!crate::lang::english(), cx);
                     })),
             )
-            .child(control(Glyph::Min, Area::Min))
+            .child(control(Glyph::Min, Area::Min, false))
             .child(control(
                 if window.is_maximized() {
                     Glyph::Restore
@@ -267,8 +264,9 @@ impl Studio {
                     Glyph::Max
                 },
                 Area::Max,
+                false,
             ))
-            .child(control(Glyph::Close, Area::Close))
+            .child(control(Glyph::Close, Area::Close, true))
     }
 
     fn slider(&self, gain: Gain, cx: &mut Context<Self>) -> Div {
@@ -280,9 +278,19 @@ impl Studio {
             Gain::Denoise => (voice.denoise_level, 100),
             Gain::Gate => (voice.gate_level, crate::voice::GATE_RANGE),
             Gain::Compress => (voice.compress_level, 100),
+            Gain::Pitch => ((voice.pitch - crate::voice::PITCH_MIN) as u32,
+                (crate::voice::PITCH_MAX - crate::voice::PITCH_MIN) as u32),
+            Gain::Echo => (voice.echo_level, 100),
+            Gain::Clip(id) => (self.pads.iter().find(|pad| pad.id == id)
+                .and_then(|pad| self.settings.clip_volumes.get(&pad.identity()).copied())
+                .unwrap_or(100), 100),
+            Gain::EchoDuration => (voice.echo_duration, 100),
         };
         let text = match gain {
             Gain::Gate => format!("{} dB", crate::voice::gate_db(level)),
+            Gain::Pitch => format!("{} st", voice.pitch),
+            Gain::Echo => format!("{level} %"),
+            Gain::EchoDuration => format!("{level} %"),
             _ => format!("{level} %"),
         };
         let fraction = level as f32 / max as f32;
@@ -649,12 +657,31 @@ impl Studio {
 
     fn voice(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let v = self.settings.voice;
+        let preset = |id: &'static str, glyph, name: &'static str| {
+            button(id).child(icon(glyph, TITLE, SOFT)).child(name)
+        };
         col()
             .id("voice")
             .overflow_y_scroll()
             .flex_1()
             .min_h_0()
             .gap(px(XXS))
+            .child(
+                row().flex_none().gap(px(XS)).h(px(ROW))
+                    .child(label(t("Presets", "Presets")))
+                    .child(preset("voice-natural", Glyph::Natural, t("Natürlich", "Natural"))
+                        .on_click(cx.listener(|s, _, _, cx| s.voice_preset(0, false, false, false, cx))))
+                    .child(preset("voice-deep", Glyph::Deep, t("Tief", "Deep"))
+                        .on_click(cx.listener(|s, _, _, cx| s.voice_preset(-5, true, true, true, cx))))
+                    .child(preset("voice-high", Glyph::High, t("Hoch", "High"))
+                        .on_click(cx.listener(|s, _, _, cx| s.voice_preset(5, true, true, true, cx))))
+                    .child(preset("voice-robot", Glyph::Robot, t("Roboter", "Robot"))
+                        .on_click(cx.listener(|s, _, _, cx| s.voice_preset(7, false, false, true, cx))))
+                    .child(button("voice-reset")
+                        .child(icon(Glyph::Reload, TITLE, SOFT))
+                        .child(t("Zurücksetzen", "Reset"))
+                        .on_click(cx.listener(|s, _, _, cx| s.reset_voice_preset(cx)))),
+            )
             .child(self.effect(
                 ("fx-denoise", "fx-denoise-on"),
                 Glyph::Sparkle,
@@ -666,6 +693,16 @@ impl Studio {
                 cx,
             ))
             .child(self.effect(
+                ("fx-pitch", "fx-pitch-on"),
+                Glyph::Voice,
+                t("Stimme / Pitch", "Voice / Pitch"),
+                t("Tonhöhe in Halbtonschritten ändern", "Change pitch in semitones"),
+                v.pitch != 0,
+                Some(Gain::Pitch),
+                |v| v.pitch = if v.pitch == 0 { 4 } else { 0 },
+                cx,
+            ))
+            .child(self.effect(
                 ("fx-gate", "fx-gate-on"),
                 Glyph::Gate,
                 "Noise Gate",
@@ -673,6 +710,26 @@ impl Studio {
                 v.gate,
                 Some(Gain::Gate),
                 |v| v.gate = !v.gate,
+                cx,
+            ))
+            .child(self.effect(
+                ("fx-echo", "fx-echo-on"),
+                Glyph::Voice,
+                t("Hall-Stärke", "Reverb strength"),
+                t("Stärke des räumlichen Nachhalls", "Strength of the room reverb"),
+                v.echo,
+                Some(Gain::Echo),
+                |v| v.echo = !v.echo,
+                cx,
+            ))
+            .child(self.effect(
+                ("fx-echo-duration", "fx-echo-duration-on"),
+                Glyph::Voice,
+                t("Echo-Dauer", "Echo duration"),
+                t("Zeit zwischen den Wiederholungen", "Time between repetitions"),
+                v.echo,
+                Some(Gain::EchoDuration),
+                |v| v.echo = !v.echo,
                 cx,
             ))
             .child(self.effect(
@@ -946,6 +1003,9 @@ impl Studio {
                     t("Startet und stoppt den Sound auch im Spiel.", "Play or stop the sound even while gaming.")
                 };
                 panel = panel.child(option("assign", Glyph::Keyboard, heading, hint, ClipAction::Record(None), cx));
+                panel = panel
+                    .child(label(t("Lautstärke dieses Sounds", "Volume for this sound")))
+                    .child(self.slider(Gain::Clip(id), cx));
                 let hint = if pad.file.is_some() {
                     t("Die Datei bleibt auf deinem PC.", "The file stays on your PC.")
                 } else {
@@ -1098,6 +1158,13 @@ impl Studio {
                         r.child(
                             row()
                                 .gap(px(XS))
+                                .child(button("playback-settings")
+                                    .bg(rgb(TILE))
+                                    .child(t("Abspielen", "Playback"))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.panel = Some(Panel::Playback);
+                                        cx.notify();
+                                    })))
                                 .child(self.layout_button(cx))
                                 .child(
                                     button("add")
@@ -1218,6 +1285,27 @@ impl Studio {
                 .child(button("apply-filters").bg(rgb(ACCENT)).text_color(rgb(INK))
                     .child(t("Anwenden", "Apply"))
                     .on_click(cx.listener(move |s, _, _, cx| s.apply_filters(draft, cx)))))
+    }
+
+    fn playback_panel(&self, cx: &mut Context<Self>) -> Div {
+        let choices = [
+            (Playback::Replace, t("Vorherigen Sound stoppen und neuen abspielen", "Stop the previous sound and play the new one")),
+            (Playback::Overlay, t("Neuen Sound über den anderen abspielen", "Play the new sound over the other")),
+            (Playback::Stop, t("Aktuellen Sound stoppen", "Stop the current sound")),
+        ];
+        col().gap(px(XS)).child(label(t(
+            "Verhalten beim Klick auf einen Sound",
+            "What happens when you click a sound",
+        ))).child(col().gap(px(SMALL)).children(
+            choices.into_iter().enumerate().map(|(i, (mode, text))| {
+                button(("playback-choice", i)).justify_between().w_full().h(px(ROW)).px(px(SM))
+                    .rounded(px(RAD_SM)).bg(rgb(if self.settings.playback == mode { ACTIVE } else { TILE }))
+                    .text_color(rgb(if self.settings.playback == mode { ACCENT } else { LIGHT }))
+                    .child(text)
+                    .when(self.settings.playback == mode, |v| v.child(icon(Glyph::Check, MD, ACCENT)))
+                    .on_click(cx.listener(move |s, _, _, cx| s.set_playback(mode, cx)))
+            })
+        ))
     }
 
     fn guide(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1405,6 +1493,10 @@ impl Studio {
                     ));
                 (t("Über Fono", "About Fono"), Glyph::Mark, details.into_any_element())
             }
+            Panel::Playback => (
+                t("Abspielverhalten", "Playback behavior"), Glyph::Speaker,
+                self.playback_panel(cx).into_any_element()
+            ),
         };
         center().absolute().inset_0().top(px(HEADER)).occlude()
             .child(div().id("panel-backdrop").absolute().inset_0().bg(rgba(SCRIM))

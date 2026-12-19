@@ -5,7 +5,7 @@ use crate::{
     icons::{Glyph, icon},
     lang::t,
     market::{self, Sound, Source},
-    routing::{Devices, Settings, WindowsCables},
+    routing::{Devices, Playback, Settings, WindowsCables},
     theme::*,
 };
 use gpui::{prelude::*, *};
@@ -34,6 +34,10 @@ enum Gain {
     Denoise,
     Gate,
     Compress,
+    Pitch,
+    Echo,
+    Clip(usize),
+    EchoDuration,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -245,6 +249,7 @@ enum Panel {
     Headphones,
     Microphone,
     Info,
+    Playback,
 }
 
 enum UpdateStatus {
@@ -266,6 +271,8 @@ pub struct Studio {
     bindings: std::collections::HashMap<usize, Shortcut>,
     focus: FocusHandle,
     settings: Settings,
+    /// Settings captured before the first preset is applied, for the reset button.
+    voice_before_preset: Option<crate::routing::Voice>,
     profile_readable: bool,
     devices: Devices,
     engine: Option<Engine>,
@@ -342,6 +349,7 @@ impl Studio {
             editor: None,
             focus,
             settings,
+            voice_before_preset: None,
             profile_readable,
             devices,
             engine: None,
@@ -859,6 +867,20 @@ impl Studio {
             return;
         };
         let factor = ((x - drag.start) / drag.width).clamp(0., 1.);
+        if matches!(drag.gain, Gain::Pitch) {
+            self.settings.voice.pitch = (crate::voice::PITCH_MIN as f32
+                + factor * (crate::voice::PITCH_MAX - crate::voice::PITCH_MIN) as f32).round() as i32;
+            self.apply_levels();
+            cx.notify();
+            return;
+        }
+        if let Gain::Clip(id) = drag.gain {
+            let Some(pad) = self.pads.iter().find(|pad| pad.id == id) else { return };
+            let volume = (factor * 100.).round() as u32;
+            self.settings.clip_volumes.insert(pad.identity(), volume);
+            cx.notify();
+            return;
+        }
         let voice = &mut self.settings.voice;
         let (level, max) = match drag.gain {
             Gain::Mic => (&mut self.settings.mic_gain, crate::bus::MAX_GAIN as f32),
@@ -867,6 +889,10 @@ impl Studio {
             Gain::Denoise => (&mut voice.denoise_level, 100.),
             Gain::Gate => (&mut voice.gate_level, crate::voice::GATE_RANGE as f32),
             Gain::Compress => (&mut voice.compress_level, 100.),
+            Gain::Pitch => unreachable!(),
+            Gain::Echo => (&mut voice.echo_level, 100.),
+            Gain::Clip(_) => unreachable!(),
+            Gain::EchoDuration => (&mut voice.echo_duration, 100.),
         };
         *level = (factor * max).round() as u32;
         self.apply_levels();
@@ -884,6 +910,31 @@ impl Studio {
         self.apply_levels();
         self.save();
         cx.notify();
+    }
+
+    fn voice_preset(&mut self, pitch: i32, denoise: bool, gate: bool, compress: bool, cx: &mut Context<Self>) {
+        if self.voice_before_preset.is_none() {
+            self.voice_before_preset = Some(self.settings.voice);
+        }
+        {
+            let v = &mut self.settings.voice;
+            v.pitch = pitch;
+            v.denoise = denoise;
+            v.gate = gate;
+            v.compress = compress;
+        }
+        self.apply_levels();
+        self.save();
+        cx.notify();
+    }
+
+    fn reset_voice_preset(&mut self, cx: &mut Context<Self>) {
+        if let Some(voice) = self.voice_before_preset.take() {
+            self.settings.voice = voice;
+            self.apply_levels();
+            self.save();
+            cx.notify();
+        }
     }
 
     fn end_drag(&mut self) {
@@ -1297,6 +1348,12 @@ impl Studio {
         cx.notify();
     }
 
+    fn set_playback(&mut self, playback: Playback, cx: &mut Context<Self>) {
+        self.settings.playback = playback;
+        self.save();
+        cx.notify();
+    }
+
     fn cache(&mut self, id: usize, clip: Arc<Clip>) {
         let mut total = clip.samples.len();
         for pad in &mut self.pads {
@@ -1395,6 +1452,16 @@ impl Studio {
         let Some(pad) = self.pads.iter().find(|p| p.id == id) else {
             return;
         };
+        let (stop, play) = self.engine.as_ref().map_or((false, true), |engine| {
+            self.settings.playback.click(engine.controls.busy(), engine.controls.progress(id).is_some())
+        });
+        if !play {
+            if let Some(engine) = &self.engine {
+                engine.controls.stop();
+            }
+            cx.notify();
+            return;
+        }
         if let Some(clip) = pad.pcm.clone() {
             if self.engine.is_none() {
                 match Engine::audition(&self.devices, &self.settings) {
@@ -1410,7 +1477,12 @@ impl Studio {
                 }
             }
             if let Some(engine) = &self.engine {
-                engine.controls.play(id, clip);
+                if stop {
+                    engine.controls.stop();
+                }
+                let gain = self.settings.clip_volumes
+                    .get(&pad.identity()).copied().unwrap_or(100);
+                engine.controls.play(id, clip, gain);
             }
         } else if let Some(path) = pad.file.clone() {
             self.loading = Some(id);
