@@ -1,15 +1,16 @@
-# Fono-Dokumentation
+# Fono documentation
 
-## Fono nutzen
+## Use Fono
 
-- [Installation und erster Sound in Discord](../SETUP.md) mit Fehlersuche für Mikrofon und virtuelle Kabel
-- [Soundboard, Stimme und Marktplatz](../Anleitung.md)
-- [Updates und Prüfsummen](UPDATES.md)
+- [Install Fono and play the first sound in Discord](../SETUP.md)
+- [Soundboard, voice and Market](USAGE.md)
+- [Troubleshooting](TROUBLESHOOTING.md)
+- [Updates and checksums](UPDATES.md)
 
-## Fono entwickeln und betreuen
+## Develop and maintain Fono
 
-- [Lokaler Build und Tests](DEVELOPMENT.md)
-- [Audiowege und Mikrofoneffekt](ARCHITECTURE.md)
-- [Oberfläche](../design.md) und [Symbole](ICONS.md)
-- [Version veröffentlichen](../PUBLISH.md)
-- [Agentenleitfaden für Support und Entwicklung](../AGENTS.md)
+- [Local build and tests](DEVELOPMENT.md)
+- [Audio routes and microphone effect](ARCHITECTURE.md)
+- [Interface](../design.md) and [icons](ICONS.md)
+- [Publish a version](../PUBLISH.md)
+- [Agent guide for support and development](../AGENTS.md)

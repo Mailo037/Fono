@@ -248,8 +248,15 @@ enum Panel {
     Help,
     Headphones,
     Microphone,
+    Discord,
     Info,
     Playback,
+}
+
+impl Panel {
+    fn is_guide(self) -> bool {
+        matches!(self, Self::Headphones | Self::Microphone | Self::Discord)
+    }
 }
 
 enum UpdateStatus {
@@ -413,11 +420,13 @@ impl Studio {
         }
     }
 
+    fn guiding(&self) -> bool {
+        self.panel.is_some_and(Panel::is_guide)
+    }
+
     fn close_panel(&mut self) {
         self.stop_test();
-        if matches!(self.panel, Some(Panel::Headphones | Panel::Microphone))
-            && self.settings.show_guide
-        {
+        if self.guiding() && self.settings.show_guide {
             self.settings.show_guide = false;
             self.save();
         }
@@ -523,7 +532,10 @@ impl Studio {
             loop {
                 let Ok(pair) = this.update(cx, |s, _| {
                     s.settings.route.clone().filter(|_| {
-                        !s.settings.direct && s.settings.auto_discord && !s.settings.manual_live
+                        !s.settings.direct
+                            && s.settings.auto_discord
+                            && !s.settings.manual_live
+                            && !s.guiding()
                     })
                 }) else {
                     break;
@@ -536,6 +548,7 @@ impl Studio {
                     if this
                         .update(cx, |s, cx| {
                             if s.settings.direct
+                                || s.guiding()
                                 || !s.settings.auto_discord
                                 || s.settings.manual_live
                                 || s.settings.route.as_ref() != Some(&pair)
@@ -749,8 +762,11 @@ impl Studio {
                 .clone_from(&self.devices.phones[index].id),
             Choice::Cable => {
                 let direct = index == 0;
+                let switched = self.settings.direct && !direct;
+                let guiding = self.guiding();
                 if direct {
-                    live = true;
+                    // The guide only picks the route. The mix starts later.
+                    live = !guiding;
                 } else {
                     let next = self.devices.routes[index - 1].pair();
                     if self.settings.direct
@@ -761,10 +777,16 @@ impl Studio {
                     self.settings.route = Some(next);
                 }
                 self.settings.direct = direct;
+                self.settings.auto_discord |= switched;
                 self.settings.manual_live = live;
                 self.settings.auto_paused = false;
                 self.auto = Default::default();
                 self.start(live, cx);
+                if switched && !guiding && self.message.is_none() {
+                    self.message = Some(format!("{} {}",
+                        t("Der Mix startet, sobald Discord diesen Eingang nutzt:", "The mix starts once Discord uses this input:"),
+                        self.devices.routes[index - 1].capture_name()));
+                }
                 self.save();
                 cx.notify();
                 return;

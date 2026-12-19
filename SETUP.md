@@ -1,62 +1,60 @@
-# Fono einrichten
+# Set up Fono
 
-## Nach der Installation
+[Product](README.md) · [Usage](docs/USAGE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Updates](docs/UPDATES.md)
 
-Beim ersten Start öffnet Fono automatisch einen kurzen Assistenten. Wähle Kopfhörer und Mikrofon, spiele den **Ping** ab und teste anschließend **Mithören**. Über **Überspringen** wechselst du direkt zum Soundboard. Über **?** lässt sich die Anleitung später erneut öffnen.
+On first launch, Fono opens a short assistant. Choose your headphones and microphone, play the **Ping**, then test your voice. In the third step you choose how your mix reaches Discord. **Skip** takes you straight to the soundboard. **?** opens the guide again later.
 
-[Produkt](README.md) · [Bedienung](Anleitung.md) · [Updates](docs/UPDATES.md)
+## 1. Install and test locally
 
-## 1. Installieren und lokal testen
+1. Download `Fono-X.Y.Z-Setup-x64.exe` for Windows 10 or 11 (x64) from [GitHub Releases](https://github.com/Mailo037/Fono/releases/latest). The first installer is unsigned, so Windows may show "Unknown publisher". The [checksum](docs/UPDATES.md#check-the-download) helps you verify the download.
+2. Install Fono for your Windows account and start it from the Start menu. If you have an old portable version, read [Move from a portable version](#move-from-a-portable-version) before the first launch.
+3. Choose your microphone and headphones. Start with a low headphone volume. Leave the mix off and click **Ping** or one of your own clips in the soundboard. You should hear the sound only on your headphones.
+4. Turn on **Monitor** and say something. If you hear yourself, the microphone and local output work. Turn Monitor off again if you don't need it.
 
-1. Lade unter [GitHub Releases](https://github.com/Mailo037/Fono/releases/latest) die Datei `Fono-X.Y.Z-Setup-x64.exe` für Windows 10 oder 11 (x64) herunter. Der erste Installer ist unsigniert. Windows kann „Unbekannter Herausgeber“ anzeigen. Die [Prüfsumme](docs/UPDATES.md) hilft dir, den Download zu prüfen.
-2. Installiere Fono für dein Windows-Konto und starte es über das Startmenü. Bei einer alten portablen Version lies vor dem ersten Start den Abschnitt [Umstieg](#umstieg).
-3. Wähle dein Mikrofon und deine Kopfhörer. Beginne mit niedrigem Kopfhörerpegel. Lass den Mix aus und klicke im Soundboard auf **Ping** oder einen eigenen Clip. Du solltest den Sound nur auf dem Kopfhörer hören.
-4. Schalte **Mithören** ein und sprich kurz. Wenn du dich hörst, funktionieren Mikrofon und lokale Ausgabe. Schalte Mithören nach Bedarf wieder aus.
+For local playback you are done. For voice chat you need one of the two routes below.
 
-Für den Sprachchat brauchst du einen der beiden folgenden Wege. Für lokale Wiedergabe bist du fertig.
+On the very first launch Fono picks the route itself. If VB-CABLE or Virtual Audio Cable is already installed, Fono uses the cable and turns on **Discord auto**. Otherwise it uses **Same as mic**. You can switch at any time in the **Discord** row. Fono does not change existing settings here.
 
-## 2A. Direkt über dein Mikrofon
+| Route | Good for you if |
+| --- | --- |
+| **Same as mic** (2A) | you want to keep your normal microphone in Discord. Needs Equalizer APO. |
+| **CABLE Output** (2B) | you already have VB-CABLE or don't want to install Equalizer APO. |
 
-**Vor der Installation** – Der offizielle unsignierte Installer von [Equalizer APO 1.4.2](https://sourceforge.net/projects/equalizerapo/files/1.4.2/) deaktiviert den Schutz des Windows-Audioprozesses (Protected AudioDG) systemweit. Das kann geschützte Medien betreffen. Die Änderung bleibt nach dem Schließen von Fono bestehen. Die reguläre Deinstallation von Equalizer APO entfernt die Einstellung. Sichere vorhandene Filter. Fono überschreibt keine fremde Hauptkonfiguration.
+## 2A. Directly through your microphone
 
-1. Installiere Equalizer APO separat. Wähle in Fono oben dein physisches Mikrofon und in der Zeile **Discord → Wie Mikrofon**. Beide Zeilen zeigen anschließend denselben Gerätenamen.
-2. Falls **Einrichten** erscheint, klicke darauf und bestätige die Windows-Abfrage für Fono Direct. Die App selbst läuft mit normalen Benutzerrechten.
-3. Wenn der **Device Selector** erscheint, markiere unter **Aufnahmegeräte** nur die gewünschten physischen Mikrofone. Lass Wiedergabegeräte und virtuelle Kabel frei. Bestätige mit **OK**, warte den Gerätetest ab und schließe die Dialoge. Der Ton kann kurz aussetzen.
-4. Klicke bei Bedarf auf **Mix starten**. **Live · Direkt** zeigt, dass der Mikrofoneffekt antwortet. Wähle in Discord unter **Sprach- und Videochat → Eingabegerät** dasselbe physische Mikrofon. Schalte **Systemeingabeverarbeitung umgehen** aus.
-5. Wiederhole die Einrichtung beim Wechsel auf ein neues Mikrofon. Zeigt Fono **Aktualisieren** für den Mikrofoneffekt, klicke einmal darauf und bestätige die Windows-Abfrage.
+**Before installing** – The official unsigned installer of [Equalizer APO 1.4.2](https://sourceforge.net/projects/equalizerapo/files/1.4.2/) turns off the protection of the Windows audio process (Protected AudioDG) system-wide. This can affect protected media. The change stays after you close Fono. Uninstalling Equalizer APO the normal way removes the setting. Back up any existing filters. Fono does not overwrite anyone else's main configuration.
 
-## 2B. Über ein virtuelles Kabel
+1. Install Equalizer APO separately. In Fono, choose your physical microphone at the top and **Discord → Same as mic**. Both rows then show the same device name.
+2. If **Set up** appears, click it and confirm the Windows prompt for Fono Direct. The app itself runs with normal user rights.
+3. If the **Device Selector** appears, tick only the physical microphones you want under **Capture devices**. Leave playback devices and virtual cables unticked. Confirm with **OK**, wait for the device test and close the dialogs. Sound may drop out briefly.
+4. Click **Start mix** if needed. **Live · Direct** means the microphone effect is responding. In Discord, choose the same physical microphone under **Voice & Video → Input Device**. Turn off **Bypass System Audio Input Processing**.
+5. Repeat the setup when you switch to a new microphone. If Fono shows **Update** for the microphone effect, click it once and confirm the Windows prompt.
 
-Wähle in der Zeile **Discord** und in der Ziel-App denselben Aufnahmeanschluss. Fono öffnet automatisch die passende Wiedergabeseite. Für diesen Weg brauchst du kein Equalizer APO.
+## 2B. Through a virtual cable
 
-| Kabel | Eingabegerät in Fono und Discord | Ausgabe von Fono |
+Choose the same recording device in the **Discord** row and in the target app. Fono opens the matching playback side by itself. This route does not need Equalizer APO.
+
+| Cable | Input device in Fono and Discord | Fono's output |
 | --- | --- | --- |
 | [VB-CABLE](https://vb-audio.com/Cable/) | CABLE Output | CABLE Input |
 | [Virtual Audio Cable](https://vac.muzychenko.net/en/) | Line 1 | Line 1 |
 
-Starte den Mix. Halte das Kabel für Fono frei, denn andere Programme auf demselben Kabel können ebenfalls hörbar sein. Die optionale Discord-Automatik erkennt aktive Sitzungen von Discord, PTB und Canary auf dem Desktop. Fono wechselt bei einem fehlenden Direkt-Effekt nie automatisch zum Kabel.
+When you switch from **Same as mic** to a cable, Fono turns on **Discord auto**: the mix starts as soon as Discord uses the cable. For games, click **Start mix**. Keep the cable free for Fono, because other programs on the same cable can be heard too.
 
-## 3. Im Sprachchat prüfen
+You can turn off Discord auto in the **Discord** row's menu. It detects active sessions of Discord, PTB and Canary on the desktop. If the direct effect is missing, Fono never switches to the cable by itself.
 
-Öffne den Mikrofontest der Ziel-App außerhalb eines Anrufs. Sprich und spiele dann einen Clip **vom Soundboard** ab. Prüfe, ob beides im Test ankommt. Das Vorhören im Marktplatz bleibt immer lokal. Auch andere Apps, die denselben Eingang mit Audioeffekten nutzen, können den Direktmix empfangen.
+## 3. Check it in voice chat
 
-| Symptom | Nächster Schritt |
-| --- | --- |
-| Lokal bleibt alles stumm | Kopfhörer auswählen, Clippegel prüfen und Geräte im Auswahlmenü aktualisieren. |
-| Nur die Stimme fehlt | Mikrofon-Schalter, Pegel und Windows-Mikrofonzugriff prüfen. Mit 100 % beginnen. |
-| „Nur Kopfhörer“ | **Mix starten**. Mithören allein sendet keinen Mix. |
-| „Einrichten“ bleibt sichtbar | Equalizer APO und das ausgewählte Aufnahmegerät im Device Selector prüfen. |
-| „Live · Direkt“, aber Discord hört nur die Stimme | Eingabegerät vergleichen, Windows-Audioverbesserungen einschalten und die Umgehung in Discord ausschalten. Rohmodus und exklusiver Zugriff können Effekte umgehen. |
-| Clips brechen ab | Rauschunterdrückung und automatische Eingangsverstärkung in Discord testweise ausschalten. |
-| Kabel fehlt | Beide Kabelenden aktivieren und die Geräteliste aktualisieren. Nur vollständige, eindeutige Paare erscheinen. |
-| Mithören ist verzögert | Zum Vergleich kabelgebundene oder USB-Kopfhörer verwenden. |
+Open the target app's microphone test outside a call. Speak, then play a clip **from the soundboard**. Check that both arrive. Previews in the Market always stay local. Other apps that use the same input with audio effects can also receive the direct mix.
 
-**Mix stoppen** beendet die Zumischung. Beim Direktmodus liefert das Mikrofon anderen Apps dann wieder das Originalsignal. Für eine sichere Stummschaltung nutze Discord oder das Mikrofon selbst.
+Something missing? See [Troubleshooting](docs/TROUBLESHOOTING.md).
 
-## Umstieg
+**Stop mix** ends the mixing. In direct mode, other apps then get the original microphone signal again. To mute yourself safely, use Discord or the microphone itself.
 
-Bei einer portablen Installation beide Apps schließen. Starte nach der Installation vor dem ersten Öffnen im Quellordner mit PowerShell 7 `.\installer\Migrate.ps1`. Die Quelle ist standardmäßig `Dokumente\Fono`. Ein anderer Ordner lässt sich mit `-Source` angeben. Bei vorhandenem Zielprofil bricht die Übernahme ab. Behalte beide Profile und prüfe sie getrennt.
+## Move from a portable version
 
-## Deinstallation
+Close both apps. After installing and before the first launch, run `.\installer\Migrate.ps1` in the source folder with PowerShell 7. The default source is `Documents\Fono`. Use `-Source` for another folder. If a target profile already exists, the move stops. Keep both profiles and check them separately.
 
-Entferne Fono über **Windows → Apps → Installierte Apps**. Einstellungen und heruntergeladene Clips unter `%LOCALAPPDATA%\Fono` bleiben erhalten. Fono Direct und Equalizer APO werden getrennt verwaltet. Um nur den Autostart abzuschalten, entferne die Verknüpfung `Fono.lnk` aus `shell:startup`.
+## Uninstall
+
+Remove Fono under **Windows → Apps → Installed apps**. Settings and downloaded clips in `%LOCALAPPDATA%\Fono` are kept. Fono Direct and Equalizer APO are managed separately. To turn off only the autostart, remove the `Fono.lnk` shortcut from `shell:startup`.

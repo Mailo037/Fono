@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
 
-const VOICES: usize = 8;
+const VOICES: usize = 32;
 
 /// Two 1 ms blocks of lookahead. As one block plays, the next block's
 /// peak is already known, so a gain ramp can finish before the loud sample.
@@ -65,7 +65,7 @@ struct Voice {
 }
 
 enum Event {
-    Toggle(Voice),
+    Play(Voice),
     Stop(usize),
     StopAll,
 }
@@ -122,9 +122,12 @@ impl Controls {
         }
     }
 
+    /// A clip can play several times at once. The latest start counts.
     pub fn progress(&self, id: usize) -> Option<f32> {
-        self.active.iter().position(|slot| slot.load(Relaxed) == id)
-            .map(|i| f32::from_bits(self.progress[i].load(Relaxed)))
+        self.active.iter().zip(&self.progress)
+            .filter(|(slot, _)| slot.load(Relaxed) == id)
+            .map(|(_, progress)| f32::from_bits(progress.load(Relaxed)))
+            .min_by(f32::total_cmp)
     }
 
     #[cfg(test)]
@@ -138,7 +141,7 @@ impl Controls {
 
     pub fn play(&self, id: usize, clip: Arc<Clip>, gain: u32) {
         self.collect();
-        self.events.force_push(Event::Toggle(Voice {
+        self.events.force_push(Event::Play(Voice {
             id,
             clip,
             gain: gain.min(100) as f32 * 0.01,
@@ -208,15 +211,7 @@ impl Mixer {
             let Some(event) = self.controls.events.pop() else {
                 break;
             };
-            if let Event::Toggle(voice) = event {
-                if let Some(i) = self
-                    .voices
-                    .iter()
-                    .position(|v| v.as_ref().is_some_and(|v| v.id == voice.id))
-                {
-                    self.remove(i);
-                    continue;
-                }
+            if let Event::Play(voice) = event {
                 let i = self
                     .voices
                     .iter()
@@ -521,7 +516,7 @@ mod tests {
         mixer.begin();
         advance(&mut mixer, -0.9);
         assert_eq!(mixer.sample(-0.9).0, 0.75);
-        c.play(1, clip(0.5), 100);
+        c.stop_clip(1);
         mixer.begin();
         advance(&mut mixer, 0.);
         assert_eq!(mixer.sample(0.).0, 0.25);
@@ -529,6 +524,30 @@ mod tests {
         mixer.begin();
         advance(&mut mixer, 0.9);
         assert_eq!(mixer.sample(0.9).0, 0.);
+        assert!(!c.busy());
+    }
+
+    #[test]
+    fn same_clip_plays_over_itself() {
+        let (c, mut m) = setup();
+        c.play(1, clip(0.25), 100);
+        m.begin();
+        for _ in 0..512 {
+            m.sample(0.);
+        }
+        c.play(1, clip(0.25), 100);
+        c.play(1, clip(0.25), 100);
+        m.begin();
+        advance(&mut m, 0.);
+        assert_eq!(m.sample(0.).0, 0.75);
+        m.finish();
+        assert!(c.progress(1).unwrap() < 0.25);
+        for _ in 0..512 {
+            m.sample(0.);
+        }
+        assert_eq!(m.sample(0.).0, 0.5);
+        c.stop_clip(1);
+        m.begin();
         assert!(!c.busy());
     }
 

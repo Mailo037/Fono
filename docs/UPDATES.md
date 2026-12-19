@@ -1,17 +1,17 @@
-# Fono aktualisieren
+# Update Fono
 
-Öffne **ⓘ Info → Nach Updates suchen**. Dort siehst du die laufende Version und das Ergebnis der Prüfung. Die installierte App prüft außerdem beim Start und alle zwölf Stunden das [neueste stabile GitHub-Release](https://github.com/Mailo037/Fono/releases/latest).
+Open **ⓘ → Check for updates**. It shows the running version and the result of the check. The installed app also checks the [latest stable GitHub release](https://github.com/Mailo037/Fono/releases/latest) at launch and every twelve hours.
 
-- **Kein Update verfügbar** – Es wurde kein neueres passendes stabiles Windows-Paket gefunden.
-- **Update verfügbar** – Die installierte App lädt das Paket nach `%LOCALAPPDATA%\Fono\Updates`. Beende laufende Anrufe vor **Installieren und neu starten**. Der Mix wird unterbrochen. Das Kreuz schließt den Hinweis bis zur nächsten Prüfung.
-- **Prüfung fehlgeschlagen** – Fono bleibt nutzbar. Prüfe den Internetzugang und versuche es erneut. Bei Bedarf lade den Installer manuell herunter.
-- **Entwicklungsversion** – Außerhalb von `%LOCALAPPDATA%\Programs\Fono\Fono.exe` ist die manuelle Abfrage möglich. Automatische Prüfung, Download und Installation bleiben der installierten App vorbehalten.
+- **No update available** – No newer matching stable Windows package was found.
+- **Update available** – The installed app downloads the package to `%LOCALAPPDATA%\Fono\Updates`. End any calls before you click **Install and restart**, because the mix is interrupted. The cross hides the notice until the next check.
+- **Check failed** – You can keep using Fono. Check your internet connection and try again. If needed, download the installer manually.
+- **Development version** – Outside `%LOCALAPPDATA%\Programs\Fono\Fono.exe` you can check manually. Automatic checks, downloads and installation only work in the installed app.
 
-Die ursprünglich veröffentlichte **0.1.0** hat keinen Updater. Fehlt der Knopf, lade den nächsten Installer von GitHub herunter und starte ihn nach dem Schließen von Fono. Einstellungen und Clips bleiben erhalten.
+The originally released **0.1.0** has no updater. If the button is missing, download the next installer from GitHub, close Fono and run it. Settings and clips are kept.
 
-## Download prüfen
+## Check the download
 
-Lade die EXE und ihre `.sha256`-Datei in denselben Ordner. Ersetze die Beispielversion und vergleiche in PowerShell die Prüfsummen.
+Download the EXE and its `.sha256` file into the same folder. Replace the example version and compare the checksums in PowerShell.
 
 ```powershell
 $name = 'Fono-0.1.0-Setup-x64.exe'
@@ -19,8 +19,8 @@ $expected = ((Get-Content -LiteralPath "$name.sha256" -Raw).Trim() -split '\s+')
 (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -eq $expected
 ```
 
-Bei `False` oder einem Fehler den Installer nicht starten. Der eingebaute Updater prüft Größe und SHA-256 anhand der GitHub-Daten. Eine Prüfsumme vom selben Anbieter ersetzt keine unabhängige Herausgebersignatur.
+If you get `False` or an error, do not run the installer. The built-in updater checks size and SHA-256 against GitHub's data. A checksum from the same provider does not replace an independent publisher signature.
 
-GitHub erhält bei der Prüfung die IP-Adresse und Fono-Version. Einstellungen, Gerätenamen und Clips werden nicht übertragen.
+During the check, GitHub receives your IP address and Fono version. Settings, device names and clips are not sent.
 
-[Einrichtung](../SETUP.md) · [Release veröffentlichen](https://github.com/Mailo037/Fono/blob/main/PUBLISH.md)
+[Setup](../SETUP.md) · [Publish a release](https://github.com/Mailo037/Fono/blob/main/PUBLISH.md)

@@ -493,7 +493,7 @@ impl Studio {
                             mic.map(|d| d.short()).unwrap_or(t("Wie Mikrofon", "Same as mic"))
                         } else {
                             route
-                                .map(|r| r.capture.name.split(" (").next().unwrap_or(&r.label))
+                                .map(|r| r.capture_name())
                                 .unwrap_or(t("Kabel fehlt", "Cable missing"))
                         },
                         cx,
@@ -1312,14 +1312,14 @@ impl Studio {
         let phones = panel == Panel::Headphones;
         let (choice, device, heading, hint) = if phones {
             (Choice::Phones, self.devices.phones.iter().find(|d| d.id == self.settings.phones),
-             t("1 von 2 · Kopfhörer", "1 of 2 · Headphones"),
+             t("1 von 3 · Kopfhörer", "1 of 3 · Headphones"),
              t("Stell die Kopfhörer leise und teste den Ping. Du solltest ihn nur dort hören.",
                "Turn down your headphones and test the ping. You should only hear it there."))
         } else {
             (Choice::Mic, self.devices.selectable_mics(self.settings.direct).find(|d| d.id == self.settings.mic),
-             t("2 von 2 · Mikrofon", "2 of 2 · Microphone"),
-             t("Setz die Kopfhörer auf. Starte den Test und sprich kurz. Hörst du dich? Dann kannst du loslegen.",
-               "Put on your headphones. Start the test and speak. If you hear yourself, you’re ready."))
+             t("2 von 3 · Mikrofon", "2 of 3 · Microphone"),
+             t("Setz die Kopfhörer auf. Starte den Test und sprich kurz. Hörst du dich? Dann geht es weiter.",
+               "Put on your headphones. Start the test and speak. If you hear yourself, continue."))
         };
         let name = device.map(|d| d.short()).unwrap_or(t("Gerät auswählen", "Choose device"));
         let test = button("test-device").bg(rgb(TILE)).text_color(rgb(TEXT));
@@ -1377,21 +1377,117 @@ impl Studio {
                             s.panel = Some(Panel::Headphones);
                             cx.notify();
                         })))
-                    .child(button("chat").bg(rgb(TILE)).child(t("Discord einrichten", "Set up Discord"))
+                    .child(button("next").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
+                        .child(t("Weiter zu Discord", "Next: Discord"))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            s.close_panel();
-                            s.panel = Some(Panel::Help);
-                            cx.notify();
-                        })))
-                    .child(button("finish").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
-                        .child(t("Zum Soundboard", "Soundboard"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.close_panel();
-                            s.tab = Tab::Board;
+                            s.stop_test();
+                            s.message = None;
+                            s.refresh();
+                            s.panel = Some(Panel::Discord);
                             cx.notify();
                         }))));
         }
         body
+    }
+
+    fn guide_route(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let route = self.devices.route(&self.settings).filter(|_| !self.settings.direct);
+        let hint = if let Some(route) = route {
+            let name = route.capture_name();
+            let auto = self.settings.auto_discord;
+            if crate::lang::english() {
+                format!("In Discord, choose {name} as the input device. {}", if auto {
+                    "The mix then starts by itself."
+                } else { "Then click Start mix." })
+            } else {
+                format!("Wähle in Discord als Eingabegerät „{name}“. {}", if auto {
+                    "Der Mix startet dann von selbst."
+                } else { "Klicke danach auf „Mix starten“." })
+            }
+        } else {
+            t("Wie soll dein Mix zu Discord kommen?", "How should your mix reach Discord?").to_string()
+        };
+        col().id("guide-body").gap(px(XS))
+            .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
+            .overflow_y_scroll()
+            .child(row().justify_between().flex_none()
+                .child(title(t("3 von 3 · Discord", "3 of 3 · Discord")))
+                .child(button("skip-guide").child(t("Überspringen", "Skip"))
+                    .on_click(cx.listener(|s, _, _, cx| { s.close_panel(); cx.notify(); }))))
+            .child(label(hint).text_color(rgb(LIGHT)).flex_none())
+            .child(col().flex_none().gap(px(SMALL)).children(
+                self.route_options().into_iter().enumerate()
+                    .map(|(i, option)| self.option(Choice::Cable, i, option, cx))
+                    .collect::<Vec<_>>()))
+            .when(self.devices.routes.is_empty(), |v| v.child(self.cable_download(cx)))
+            .child(row().justify_between().flex_none()
+                .child(button("back").child(t("Zurück", "Back"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.message = None;
+                        s.panel = Some(Panel::Microphone);
+                        cx.notify();
+                    })))
+                .child(button("chat").bg(rgb(TILE)).child(t("Anleitung", "Instructions"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.close_panel();
+                        s.panel = Some(Panel::Help);
+                        cx.notify();
+                    })))
+                .child(button("finish").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
+                    .child(t("Zum Soundboard", "Soundboard"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.close_panel();
+                        s.tab = Tab::Board;
+                        cx.notify();
+                    }))))
+    }
+
+    fn cable_download(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        button("get-cable").bg(rgb(TILE))
+            .child(t("VB-CABLE herunterladen ↗", "Download VB-CABLE ↗"))
+            .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://vb-audio.com/Cable/")))
+    }
+
+    /// The direct mix first, then every complete cable. `choose` relies on this order.
+    fn route_options(&self) -> Vec<(String, String, bool)> {
+        std::iter::once((
+            t("Wie Mikrofon", "Same as mic").to_string(),
+            t("Direkt im Mikrofon. Braucht Equalizer APO.", "Right in your mic. Needs Equalizer APO.").to_string(),
+            self.settings.direct,
+        ))
+        .chain(self.devices.routes.iter().map(|r| {
+            (
+                r.capture_name().to_string(),
+                format!("{} {}. {}", t("Über", "Via"), r.label,
+                    t("Keine weitere Einrichtung.", "No further setup.")),
+                !self.settings.direct && self.settings.route.as_ref() == Some(&r.pair()),
+            )
+        }))
+        .collect()
+    }
+
+    fn option(&self, which: Choice, i: usize, (name, subtitle, selected): (String, String, bool),
+        cx: &mut Context<Self>) -> Stateful<Div> {
+        row()
+            .id(("device", i))
+            .p(px(XS))
+            .flex_none()
+            .justify_between()
+            .cursor_pointer()
+            .rounded(px(RAD))
+            .when(selected, |s| s.bg(rgb(ACTIVE)))
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(
+                col()
+                    .gap(px(SMALL))
+                    .min_w_0()
+                    .child(div().child(name))
+                    .when(!subtitle.is_empty(), |v| {
+                        v.child(label(subtitle).text_color(rgb(LIGHT)))
+                    }),
+            )
+            .when(selected, |v| v.child(icon(Glyph::Check, MD, ACCENT)))
+            .on_click(cx.listener(move |s, _, _, cx| s.choose(which, i, cx)))
     }
 
     fn app_panel(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1407,6 +1503,10 @@ impl Studio {
                 t("Willkommen bei Fono", "Welcome to Fono"), Glyph::Mark,
                 self.guide(panel, window, cx).into_any_element()
             ),
+            Panel::Discord => (
+                t("Willkommen bei Fono", "Welcome to Fono"), Glyph::Mark,
+                self.guide_route(window, cx).into_any_element()
+            ),
             Panel::Help => {
                 let step = |heading: &'static str, text: &'static str| {
                     col().flex_none().gap(px(SMALL))
@@ -1419,35 +1519,51 @@ impl Studio {
                     .child(button("guide").bg(rgb(ACTIVE)).text_color(rgb(ACCENT))
                         .child(t("Kopfhörer und Mikrofon testen", "Test headphones and mic"))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if s.live() || s.settings.manual_live || s.settings.auto_discord {
-                                s.message = Some(t("Beende zuerst den Anruf und stoppe Mix und Discord-Automatik.",
-                                    "End your call and stop the mix and Discord automation first.").into());
+                            if s.live() || s.settings.manual_live {
+                                s.message = Some(t("Beende zuerst den Anruf und stoppe den Mix.",
+                                    "End your call and stop the mix first.").into());
                             } else {
                                 s.panel = Some(Panel::Headphones);
                             }
                             cx.notify();
                         })))
-                    .child(step(t("1. Geräte wählen", "1. Choose devices"),
-                        t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“.",
-                          "Choose your mic and headphones. In the Discord row, select Same as mic.")))
-                    .child(step(t("Vor der Installation", "Before installing"),
-                        t("Equalizer APO 1.4.2 deaktiviert Protected AudioDG systemweit bis zur Deinstallation. Das kann geschützte Medien betreffen. Sichere vorhandene Filter.",
-                          "Equalizer APO 1.4.2 disables Protected AudioDG system-wide until uninstalled. This may affect protected media. Back up existing filters.")))
-                    .child(button("apo").bg(rgb(TILE))
-                        .child(t("Equalizer APO herunterladen ↗", "Download Equalizer APO ↗"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://sourceforge.net/projects/equalizerapo/files/1.4.2/"))))
-                    .child(step(t("2. Mikrofon einrichten", "2. Set up your mic"),
-                        t("Installiere Equalizer APO separat. Klicke in Fono auf „Einrichten“. Wähle im Device Selector unter „Aufnahmegeräte“ nur dein Mikrofon und bestätige mit OK.",
-                          "Install Equalizer APO separately. Click Set up in Fono. In Device Selector, select only your mic under Capture devices and click OK.")))
-                    .child(step(t("3. In Discord testen", "3. Test in Discord"),
-                        t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
-                          "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
-                    .child(step(t("Nur du hörst den Sound?", "Only you can hear it?"),
-                        t("Schalte in Discord „Systemeingabeverarbeitung umgehen“ aus. Aktiviere die Audioverbesserungen für das Mikrofon in Windows. Das Vorhören im Markt läuft nur über Kopfhörer.",
-                          "Turn off Bypass system input processing in Discord. Enable audio enhancements for your mic in Windows. Market previews only play through headphones.")))
-                    .child(step(t("Mit virtuellem Kabel", "Using a virtual cable"),
-                        t("Wähle in der Zeile „Discord“ den Kabeleingang und in Discord dasselbe Eingabegerät. Starte den Mix. Dafür brauchst du kein Equalizer APO.",
-                          "Choose the cable in the Discord row and select the same input in Discord. Start the mix. This mode works without Equalizer APO.")));
+                    .when(self.settings.direct, |v| v
+                        .child(step(t("1. Geräte wählen", "1. Choose devices"),
+                            t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“.",
+                              "Choose your mic and headphones. In the Discord row, select Same as mic.")))
+                        .child(step(t("Vor der Installation", "Before installing"),
+                            t("Equalizer APO 1.4.2 deaktiviert Protected AudioDG systemweit bis zur Deinstallation. Das kann geschützte Medien betreffen. Sichere vorhandene Filter.",
+                              "Equalizer APO 1.4.2 disables Protected AudioDG system-wide until uninstalled. This may affect protected media. Back up existing filters.")))
+                        .child(button("apo").bg(rgb(TILE))
+                            .child(t("Equalizer APO herunterladen ↗", "Download Equalizer APO ↗"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://sourceforge.net/projects/equalizerapo/files/1.4.2/"))))
+                        .child(step(t("2. Mikrofon einrichten", "2. Set up your mic"),
+                            t("Installiere Equalizer APO separat. Klicke in Fono auf „Einrichten“. Wähle im Device Selector unter „Aufnahmegeräte“ nur dein Mikrofon und bestätige mit OK.",
+                              "Install Equalizer APO separately. Click Set up in Fono. In Device Selector, select only your mic under Capture devices and click OK.")))
+                        .child(step(t("3. In Discord testen", "3. Test in Discord"),
+                            t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
+                              "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
+                        .child(step(t("Nur du hörst den Sound?", "Only you can hear it?"),
+                            t("Schalte in Discord „Systemeingabeverarbeitung umgehen“ aus. Aktiviere die Audioverbesserungen für das Mikrofon in Windows. Das Vorhören im Markt läuft nur über Kopfhörer.",
+                              "Turn off Bypass system input processing in Discord. Enable audio enhancements for your mic in Windows. Market previews only play through headphones.")))
+                        .child(step(t("Lieber mit virtuellem Kabel?", "Prefer a virtual cable?"),
+                            t("Installiere VB-CABLE und wähle in der Zeile „Discord“ den Eintrag „CABLE Output“. Dafür brauchst du kein Equalizer APO.",
+                              "Install VB-CABLE and choose CABLE Output in the Discord row. This works without Equalizer APO.")))
+                        .child(self.cable_download(cx)))
+                    .when(!self.settings.direct, |v| v
+                        .child(step(t("1. Geräte wählen", "1. Choose devices"),
+                            t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ dein Kabel, bei VB-CABLE „CABLE Output“.",
+                              "Choose your mic and headphones. In the Discord row, select your cable. For VB-CABLE, that is CABLE Output.")))
+                        .when(self.devices.routes.is_empty(), |v| v.child(self.cable_download(cx)))
+                        .child(step(t("2. In Discord testen", "2. Test in Discord"),
+                            t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
+                              "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
+                        .child(step(t("Mix von selbst starten", "Start the mix by itself"),
+                            t("Mit „Discord-Automatik“ in der Zeile „Discord“ startet der Mix, sobald Discord das Kabel nutzt. Für Spiele klickst du auf „Mix starten“.",
+                              "With Discord auto in the Discord row, the mix starts once Discord uses the cable. For games, click Start mix.")))
+                        .child(step(t("Ohne Kabel", "Without a cable"),
+                            t("Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“. Dafür brauchst du Equalizer APO.",
+                              "In the Discord row, select Same as mic. This needs Equalizer APO."))));
                 (t("Hilfe", "Help"), Glyph::Help, steps.into_any_element())
             }
             Panel::Info => {
@@ -1530,19 +1646,7 @@ impl Studio {
             ),
             Choice::Cable => (
                 t("Eingang in Discord und Spielen", "Input in Discord and games"),
-                std::iter::once((
-                    t("Wie Mikrofon", "Same as mic").to_string(),
-                    t("Clips direkt im gewählten Mikrofon", "Clips right in the chosen microphone").to_string(),
-                    self.settings.direct,
-                ))
-                .chain(self.devices.routes.iter().map(|r| {
-                    (
-                        r.capture.name.clone(),
-                        String::new(),
-                        !self.settings.direct && self.settings.route.as_ref() == Some(&r.pair()),
-                    )
-                }))
-                .collect(),
+                self.route_options(),
             ),
         };
         let limit = window.viewport_size().height
@@ -1552,6 +1656,11 @@ impl Studio {
                     44.
                 } else {
                     0.
+                }
+                + if which == Choice::Cable && self.devices.routes.is_empty() {
+                    BUTTON + XS
+                } else {
+                    0.
                 });
         let mut list = col()
             .id("options")
@@ -1559,33 +1668,10 @@ impl Studio {
             .overflow_y_scroll()
             .gap(px(SMALL));
         if options.is_empty() {
-            list=list.child(label(if which==Choice::Cable {
-                t("VB-CABLE oder Virtual Audio Cable benötigt ein aktives Wiedergabe- und Aufnahmegerät.", "VB-CABLE or Virtual Audio Cable needs an active playback and recording device.")
-            } else {t("Kein aktives Gerät gefunden.", "No active device found.")}).p(px(XS)));
+            list=list.child(label(t("Kein aktives Gerät gefunden.", "No active device found.")).p(px(XS)));
         }
-        for (i, (name, subtitle, selected)) in options.into_iter().enumerate() {
-            list = list.child(
-                row()
-                    .id(("device", i))
-                    .p(px(XS))
-                    .flex_none()
-                    .justify_between()
-                    .cursor_pointer()
-                    .rounded(px(RAD))
-                    .when(selected, |s| s.bg(rgb(ACTIVE)))
-                    .hover(|s| s.bg(rgb(HOVER)))
-                    .child(
-                        col()
-                            .gap(px(SMALL))
-                            .min_w_0()
-                            .child(div().child(name))
-                            .when(!subtitle.is_empty(), |v| {
-                                v.child(label(subtitle).text_color(rgb(LIGHT)))
-                            }),
-                    )
-                    .when(selected, |v| v.child(icon(Glyph::Check, MD, ACCENT)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.choose(which, i, cx))),
-            );
+        for (i, option) in options.into_iter().enumerate() {
+            list = list.child(self.option(which, i, option, cx));
         }
         center()
             .absolute()
@@ -1637,6 +1723,9 @@ impl Studio {
                             ),
                     )
                     .child(list)
+                    .when(which == Choice::Cable && self.devices.routes.is_empty(), |v| {
+                        v.child(self.cable_download(cx))
+                    })
                     .when(which == Choice::Cable && !self.settings.direct, |v| {
                         v.child(
                             row()

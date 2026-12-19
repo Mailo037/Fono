@@ -111,6 +111,11 @@ pub struct Pair {
 }
 
 impl Route {
+    /// The name people look for in Discord, without the driver suffix.
+    pub fn capture_name(&self) -> &str {
+        self.capture.name.split(" (").next().unwrap_or(&self.label)
+    }
+
     pub fn pair(&self) -> Pair {
         Pair {
             render: self.render.id.clone(),
@@ -122,6 +127,9 @@ impl Route {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// No profile existed yet. Only then may Fono pick the route itself.
+    #[serde(skip)]
+    pub first_run: bool,
     pub show_guide: bool,
     pub mic: String,
     pub phones: String,
@@ -167,7 +175,7 @@ impl Playback {
     pub fn click(self, busy: bool, again: bool) -> (bool, bool) {
         match self {
             Self::Replace => (busy, !again),
-            // The mixer stops a clip that is played again.
+            // A clip may also play over itself.
             Self::Overlay => (false, true),
             Self::Stop => (busy, !busy),
         }
@@ -229,6 +237,7 @@ impl Voice {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            first_run: false,
             show_guide: false,
             mic: String::new(),
             phones: String::new(),
@@ -262,7 +271,7 @@ impl Settings {
     }
 
     fn first_run() -> Self {
-        Self { show_guide: true, ..Self::default() }
+        Self { first_run: true, show_guide: true, ..Self::default() }
     }
 
     pub fn load() -> Result<Self> {
@@ -354,6 +363,12 @@ impl Devices {
         if s.route.is_none() {
             s.route = self.routes.first().map(Route::pair);
         }
+        // A new user with an installed cable needs no further setup.
+        // Everyone else starts with the direct mix.
+        if std::mem::take(&mut s.first_run) {
+            s.direct = self.routes.is_empty();
+            s.auto_discord = !s.direct;
+        }
     }
 
     pub fn route(&self, s: &Settings) -> Option<&Route> {
@@ -406,6 +421,7 @@ mod tests {
         assert_eq!(Playback::Replace.click(true, false), (true, true));
         assert_eq!(Playback::Replace.click(true, true), (true, false));
         assert_eq!(Playback::Overlay.click(true, false), (false, true));
+        assert_eq!(Playback::Overlay.click(true, true), (false, true));
         assert_eq!(Playback::Stop.click(true, false), (true, false));
         assert_eq!(Playback::Stop.click(true, true), (true, false));
     }
@@ -456,6 +472,36 @@ mod tests {
         d.routes[0].capture.id.push('x');
         d.suggest(&mut s);
         assert!(d.validate(&s).is_err());
+    }
+
+    #[test]
+    fn first_run_prefers_an_installed_cable_once() {
+        let cable = Devices {
+            routes: WindowsCables.discover(&[
+                endpoint("Line 1 (Virtual Audio Cable)", true),
+                endpoint("Line 1 (Virtual Audio Cable)", false),
+                endpoint("CABLE Output (VB-Audio Virtual Cable)", true),
+                endpoint("CABLE Input (VB-Audio Virtual Cable)", false),
+            ]),
+            ..Default::default()
+        };
+        let mut s = Settings::first_run();
+        cable.suggest(&mut s);
+        assert!(!s.direct && s.auto_discord && !s.manual_live);
+        assert_eq!(cable.route(&s).unwrap().label, "VB-CABLE");
+
+        // Later scans and existing profiles keep the user's choice.
+        s.direct = true;
+        s.auto_discord = false;
+        cable.suggest(&mut s);
+        assert!(s.direct && !s.auto_discord);
+        let mut saved: Settings = serde_json::from_str(r#"{"direct":true,"show_guide":true}"#).unwrap();
+        cable.suggest(&mut saved);
+        assert!(saved.direct && !saved.auto_discord);
+
+        let mut s = Settings::first_run();
+        Devices::default().suggest(&mut s);
+        assert!(s.direct && !s.auto_discord);
     }
 
     #[test]

@@ -1,6 +1,6 @@
-# Fono entwickeln
+# Develop Fono
 
-Du brauchst PowerShell 7, Rustup, die Visual Studio C++ Build Tools, das Windows SDK und für den Installer Inno Setup 6. Die lokale Rust-Toolchain liegt unter target/rustup. Vor der Vorschau Fono schließen. Die Vorschau verwendet dasselbe Profil wie die installierte App.
+You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SDK and, for the installer, Inno Setup 6. The local Rust toolchain is in `target/rustup`. Close Fono before starting the preview. The preview uses the same profile as the installed app.
 
 ```powershell
 .\build.ps1 -Test
@@ -8,9 +8,9 @@ Du brauchst PowerShell 7, Rustup, die Visual Studio C++ Build Tools, das Windows
 .\build.ps1 -Installer
 ```
 
-## Einzelne Tests vorbereiten
+## Prepare single tests
 
-Der normale Testlauf prüft App und VST-Effekt ohne Audiogeräte. Für die optionalen Tests nach dem ersten Build in PowerShell 7 im Projektordner die lokale Toolchain auswählen. Diese Befehle öffnen noch keine Geräte.
+The normal test run checks the app and VST effect without audio devices. For the optional tests, select the local toolchain in PowerShell 7 in the project folder after the first build. These commands do not open any devices yet.
 
 ```powershell
 $env:RUSTUP_HOME = "$PWD\target\rustup"
@@ -19,9 +19,9 @@ $env:RUSTC_WRAPPER = ''
 $cargo = "$HOME\.cargo\bin\cargo.exe"
 ```
 
-## Tests mit Audiogeräten
+## Tests with audio devices
 
-Schließe Fono und führe nur die für deine Geräte passenden Tests einzeln aus. Die ersten beiden prüfen das virtuelle Kabel, der dritte öffnet Mikrofon und Monitor mit stummen Ausgängen. Der vierte prüft die Effektrückmeldung der physischen Mikrofone ohne Testton. Dafür muss Fono Direct auf den Testgeräten eingerichtet sein.
+Close Fono and run only the tests that fit your devices, one at a time. The first two check the virtual cable. The third opens the microphone and monitor with silent outputs. The fourth checks the effect's response on the physical microphones without a test tone. It needs Fono Direct set up on the test devices.
 
 ```powershell
 & $cargo test --locked check_local_cables -- --ignored
@@ -30,17 +30,17 @@ Schließe Fono und führe nur die für deine Geräte passenden Tests einzeln aus
 & $cargo test --locked physical_capture_acknowledges_only_selected_mic -- --ignored
 ```
 
-### Mikrofonmodi vergleichen
+### Compare microphone modes
 
-Ersetze den Platzhalter durch die lokale Windows-Endpunkt-ID. Das Beispiel öffnet das Mikrofon im Standard-, Kommunikations- und Rohmodus und zeigt nur Pegel. Im Rohmodus greift Equalizer APO nicht.
+Replace the placeholder with the local Windows endpoint ID. The example opens the microphone in default, communications and raw mode and shows only levels. Equalizer APO has no effect in raw mode.
 
 ```powershell
 & $cargo run --locked --example modes -- '{0.0.1.00000000}.{GUID}'
 ```
 
-## Signaltest mit hörbarem Ton
+## Signal test with an audible tone
 
-Für den separaten Signaltest Fono schließen und laufende Anrufe beenden. Der Test überspringt bereits belegte Mikrofone. Für jedes freie Mikrofon spielt er einen leisen, synthetischen Clip von einer halben Sekunde in den Mikrofonweg. Ein zweiter WASAPI-Stream prüft ausschließlich die Stärke der Testfrequenz bei 1100 Hz und verwirft alle Audiodaten unmittelbar. Die Ausgabe nennt für jedes Gerät die Zahl der erfolgreichen Messfenster und meldet, ob der Ton danach verschwunden ist.
+Close Fono and end any calls before this separate test. It skips microphones that are already in use. For each free microphone, it plays a quiet, synthetic half-second clip into the microphone path. A second WASAPI stream checks only the strength of the 1100 Hz test frequency and discards all audio data immediately. For each device, the output shows the number of successful measurement windows and whether the tone was gone afterwards.
 
 ```powershell
 $env:FONO_VERIFY_CLIPS = '1'
@@ -51,9 +51,9 @@ try {
 }
 ```
 
-## Netzwerk und Veröffentlichung
+## Network and publishing
 
-In derselben PowerShell-Sitzung prüfen diese Tests die echten Dienste. Der letzte lädt den Installer nur in den Arbeitsspeicher.
+In the same PowerShell session, these tests check the real services. The last one downloads the installer into memory only.
 
 ```powershell
 & $cargo test --locked live_sites -- --ignored
@@ -61,4 +61,4 @@ In derselben PowerShell-Sitzung prüfen diese Tests die echten Dienste. Der letz
 & $cargo test --locked github_download -- --ignored
 ```
 
-[Audioaufbau](ARCHITECTURE.md) · [Oberfläche](../design.md) · [Symbole](ICONS.md) · [Veröffentlichung](../PUBLISH.md)
+[Audio architecture](ARCHITECTURE.md) · [Interface](../design.md) · [Icons](ICONS.md) · [Publishing](../PUBLISH.md)

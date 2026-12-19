@@ -1,47 +1,48 @@
-# Fono – Leitfaden für Agenten
+# Fono – Agent guide
 
-Fono ist eine Windows-App für Mikrofon, Mithören, Stimmeffekte und Soundboard. Antworte in der Sprache der fragenden Person. Verwende die Bezeichnungen ihrer Oberfläche. Wenn jemand Hilfe beim Einrichten sucht, beginne mit dem nächsten passenden Schritt in Fono.
+Fono is a Windows app for microphone, monitoring, voice effects and soundboard. Answer in the language of the person asking. Use the labels shown in their interface (English or German). If someone wants help with setup, start with the next fitting step in Fono.
 
-## Welche Anleitung passt?
+## Which guide fits?
 
-| Anliegen | Einstieg |
+| Request | Start here |
 | --- | --- |
-| Was kann Fono? | [Produkt und Download](README.md) |
-| Erste Einrichtung, Discord, kein Ton | [Schritt für Schritt einrichten](SETUP.md) |
-| Clips, Tasten, Lautstärke, Effekte | [Bedienung](Anleitung.md) |
-| Neue Version installieren | [Updatehilfe](docs/UPDATES.md) |
-| Quellcode, Build, Tests | [Entwicklung](docs/DEVELOPMENT.md) und [Audioaufbau](docs/ARCHITECTURE.md) |
-| Version für andere veröffentlichen | [Release-Ablauf](PUBLISH.md) |
+| What can Fono do? | [Product and download](README.md) |
+| First setup, Discord | [Step-by-step setup](SETUP.md) |
+| No sound, something is missing | [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Clips, shortcuts, volume, effects | [Usage](docs/USAGE.md) |
+| Install a new version | [Update help](docs/UPDATES.md) |
+| Source code, build, tests | [Development](docs/DEVELOPMENT.md) and [audio architecture](docs/ARCHITECTURE.md) |
+| Publish a version for others | [Release process](PUBLISH.md) |
 
-## Bei Nutzern helfen
+## Helping users
 
-1. **Ziel klären.** Lokal hören, in Discord senden oder ein Update installieren? Nutze bereits gezeigte Screenshots und Fehlermeldungen. Falls nötig, frage gezielt nach der Statusanzeige oben und dem Audioweg unter **ⓘ Info**. Die ursprünglich veröffentlichte 0.1.0 kann diesen Dialog noch nicht haben.
-2. **Lokal eingrenzen.** Kopfhörer leise stellen. Bei gestopptem Mix einen Soundboard-Clip testen, dann mit **Mithören** die Stimme. Wenn schon das nicht funktioniert, zuerst das betroffene Gerät, Pegel und Stummschaltung prüfen.
-3. **Ziel-App prüfen.** Für „Ich höre den Clip, Discord nicht“ zuerst Soundboard und Marktplatz unterscheiden. Die Marktplatz-Vorschau bleibt lokal. **Nur Kopfhörer** bedeutet, dass kein Mix gesendet wird. Bei laufendem Mix den folgenden Weg wählen.
-4. **Ergebnis bestätigen.** Im Mikrofontest der Ziel-App außerhalb eines Anrufs Stimme und Soundboard-Clip getrennt prüfen. **Live · Direkt** bestätigt nur die Rückmeldung des Effekts. Ein lokaler Pegel bestätigt keinen Empfang in Discord.
-5. **Gezielt nachfassen.** Nenne die erwartete Anzeige und frage bei Misserfolg nach genau dem fehlenden Ergebnis. Gib an, was du selbst geprüft hast und was noch offen ist.
+1. **Clarify the goal.** Listen locally, send to Discord or install an update? Use screenshots and error messages already shown. If needed, ask specifically for the status shown at the top and the audio route under **ⓘ**. The originally released 0.1.0 may not have this dialog yet.
+2. **Narrow it down locally.** Turn the headphones down. With the mix stopped, test a soundboard clip, then the voice with **Monitor**. If that already fails, first check the affected device, level and mute.
+3. **Check the target app.** For "I hear the clip, Discord doesn't", first tell soundboard and Market apart. Market previews stay local. **Headphones only** means no mix is being sent. If the mix is running, use the table below.
+4. **Confirm the result.** In the target app's microphone test, outside a call, check voice and soundboard clip separately. **Live · Direct** only confirms the effect's response. A local level does not confirm that Discord receives anything.
+5. **Follow up precisely.** Name the display you expect and, if it fails, ask for exactly the missing result. Say what you checked yourself and what is still open.
 
-| Beobachtung | Nächste Prüfung |
+| Observation | Next check |
 | --- | --- |
-| **Einrichten** bleibt sichtbar | Equalizer APO separat installiert? Physisches Mikrofon im Device Selector unter Aufnahmegeräte aktiv? Vor Installation auf die systemweite Änderung von Protected AudioDG in [SETUP.md](SETUP.md) hinweisen. |
-| **Live · Direkt**, nur Stimme in Discord | Dasselbe Mikrofon in beiden Apps wählen. In Discord **Systemeingabeverarbeitung umgehen** ausschalten. Windows-Audioverbesserungen einschalten. Rohmodus umgeht Equalizer APO. |
-| Virtuelles Kabel | In Fono und Discord denselben Aufnahmeanschluss wählen, bei VB-CABLE **CABLE Output**. Beide Kabelenden müssen aktiv sein. Die Discord-Automatik gilt nur hier. |
-| Stimme oder Clip bricht ab | Noise Gate und Discord-Rauschunterdrückung einzeln prüfen. Nach jedem Schritt erneut testen. |
-| Update fehlt | App-Update unter **ⓘ Info** und **Aktualisieren** für den Mikrofoneffekt unterscheiden. Pfad der laufenden EXE prüfen. Die Vorschau installiert keine App-Updates. |
+| **Set up** stays visible | Is Equalizer APO installed separately? Is the physical microphone enabled in the Device Selector under capture devices? Before installation, point out the system-wide change to Protected AudioDG in [SETUP.md](SETUP.md). |
+| **Live · Direct**, only voice in Discord | Choose the same microphone in both apps. Turn off **Bypass System Audio Input Processing** in Discord. Turn on Windows audio enhancements. Raw mode bypasses Equalizer APO. |
+| Virtual cable | Choose the same recording device in Fono and Discord, for VB-CABLE **CABLE Output**. Both cable ends must be active. Discord auto only applies here. On first launch Fono picks an installed cable itself, otherwise **Same as mic**. After that only the user decides. |
+| Voice or clip cuts out | Check the noise gate and Discord's noise suppression one at a time. Test again after each step. |
+| Update missing | Tell the app update under **ⓘ** apart from **Update** for the microphone effect. Check the path of the running EXE. The preview does not install app updates. |
 
-## Nutzerdaten und laufendes Audio schützen
+## Protect user data and running audio
 
-- Installation unter `%LOCALAPPDATA%\Programs\Fono`, Profil unter `%LOCALAPPDATA%\Fono\fono.json`, Downloads unter `%LOCALAPPDATA%\Fono\Clips`. Vorschau und installierte App teilen sich das Profil. **`fono.json` nie überschreiben.** Keine privaten Daten ins Repository.
-- Als Diagnose reichen meist Status, Version und Fehlertext. Bei Bedarf lokal `%TEMP%\fono-setup.log` auf den letzten relevanten Fehler prüfen. Benutzernamen, Pfade, Geräte-IDs und Clipnamen vor der Weitergabe entfernen.
-- Keine Adminrechte außerhalb der vorgesehenen Einrichtung über **Einrichten**. Fono selbst ohne erhöhte Rechte starten. Keine fremden Equalizer-APO-Konfigurationen ersetzen.
-- Ein Neustart unterbricht einen laufenden Mix. **Mix stoppen** kann das Originalmikrofon wieder hörbar machen. Zum sicheren Stummschalten das Gerät oder die Ziel-App verwenden. Für einen Signaltest vorher aktive Gespräche beenden.
-- Unterscheide das Aktualisieren einer Installation vom Veröffentlichen eines Releases. Eine Supportanfrage ist kein Auftrag, einen Tag oder ein Release anzulegen.
+- Installation in `%LOCALAPPDATA%\Programs\Fono`, profile in `%LOCALAPPDATA%\Fono\fono.json`, downloads in `%LOCALAPPDATA%\Fono\Clips`. Preview and installed app share the profile. **Never overwrite `fono.json`.** No private data in the repository.
+- Status, version and error text are usually enough for a diagnosis. If needed, check `%TEMP%\fono-setup.log` locally for the last relevant error. Remove user names, paths, device IDs and clip names before sharing.
+- No admin rights outside the intended setup through **Set up**. Start Fono itself without elevated rights. Do not replace anyone else's Equalizer APO configurations.
+- A restart interrupts a running mix. **Stop mix** can make the original microphone audible again. To mute safely, use the device or the target app. End active calls before a signal test.
+- Updating an installation is not the same as publishing a release. A support request is not an order to create a tag or release.
 
-## Am Code arbeiten
+## Working on the code
 
-- Rust 2024, GPUI 0.3 und CPAL/WASAPI. In `src/ui.rs` liegt der Zustand, in `src/ui/view.rs` die Ansicht. Oberfläche nach [design.md](design.md) mit Werten aus `src/theme.rs` und Symbolen aus `src/icons.rs`.
-- Sichtbare Texte kurz auf Deutsch und Englisch mit `t("Deutsch", "English")` aus `src/lang.rs`. Dokumentation auf Deutsch.
-- `src/market.rs` lädt Daten von uwupad.me und Myinstants. Vorhören ausschließlich über `engine::Preview` auf dem Kopfhörer, nie ins Mikrofon.
-- `src/mix.rs` mischt, `src/engine.rs` verwaltet Streams, `src/routing.rs` Geräte und Einstellungen. `src/hotkeys.rs` registriert Windows-Kürzel, `src/update.rs` prüft Releases.
-- `Direct/` enthält das eigene Cargo-Projekt für den Mikrofoneffekt und die Einrichtungsskripte. Nach Änderungen an `src/bus.rs`, `src/voice.rs` oder `Direct/plugin.rs` den Nutzer auf einmaliges **Aktualisieren** in Fono mit Windows-Abfrage hinweisen.
-- `.\build.ps1 -Test` prüft App und Effekt. `.\build.ps1 -Preview` startet die Vorschau, `.\build.ps1 -Installer` baut das Setup unter `dist` und den Effekt unter `target/package/Direct/FonoDirect.dll`. Vorher Fono schließen. Optionale Tests für Marktplatz, Mikrofonmodi, Updates und Testton stehen in der [Entwicklungsanleitung](docs/DEVELOPMENT.md).
+- Rust 2024, GPUI 0.3 and CPAL/WASAPI. State is in `src/ui.rs`, the view in `src/ui/view.rs`. Build the interface according to [design.md](design.md), with values from `src/theme.rs` and icons from `src/icons.rs`.
+- Keep visible text short, in German and English, with `t("Deutsch", "English")` from `src/lang.rs`. Write documentation in English. Keep README.md to what Fono does; how-to content goes in the guides above.
+- `src/market.rs` loads data from uwupad.me and Myinstants. Previews only through `engine::Preview` on the headphones, never into the microphone.
+- `src/mix.rs` mixes, `src/engine.rs` manages streams, `src/routing.rs` devices and settings. `src/hotkeys.rs` registers Windows shortcuts, `src/update.rs` checks releases.
+- `Direct/` contains the separate Cargo project for the microphone effect and the setup scripts. After changes to `src/bus.rs`, `src/voice.rs` or `Direct/plugin.rs`, tell the user to click **Update** once in Fono and confirm the Windows prompt.
+- `.\build.ps1 -Test` checks app and effect. `.\build.ps1 -Preview` starts the preview, `.\build.ps1 -Installer` builds the setup in `dist` and the effect in `target/package/Direct/FonoDirect.dll`. Close Fono first. Optional tests for the Market, microphone modes, updates and test tone are in the [development guide](docs/DEVELOPMENT.md).

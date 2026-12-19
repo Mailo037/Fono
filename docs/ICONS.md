@@ -1,7 +1,7 @@
-# Fono
+# Icons
 
-Die eigenen SVGs in `src/icons.rs` haben ein Raster von 24 × 24, eine Strichstärke von 1,85 und runde Enden und Ecken. Wiedergabe und Stopp haben gefüllte Formen. Bei Schaltern markiert die rechte, mintfarbene Stellung den aktiven Zustand. Das Signet mit fünf Balken hat eine Strichstärke von 2,9. Dasselbe Motiv steckt in `assets/fono.ico` in den Größen 16 bis 256 Pixel.
+The custom SVGs in `src/icons.rs` use a 24 × 24 grid, a stroke width of 1.85 and round ends and corners. Play and stop are filled shapes. On switches, the mint-coloured right position marks the active state. The five-bar logo has a stroke width of 2.9. The same motif is in `assets/fono.ico` in sizes from 16 to 256 pixels.
 
-Marktplatz (Tasche), Suche, Link, Download, Tastatur, Minus im Quadrat, Papierkorb und Pfeil folgen denselben Regeln.
+Market (bag), search, link, download, keyboard, minus in a square, trash can and arrow follow the same rules.
 
-Beschriftete Zeilen nutzen 16-Pixel-Symbole, die Fensterknöpfe 14 Pixel. Geometrie, Farben und Schrift stehen in `src/theme.rs`. Neue Symbole in der laufenden App bei 100 und 150 Prozent mit ihren Nachbarn vergleichen.
+Labelled rows use 16-pixel icons, window buttons 14 pixels. Geometry, colours and type are in `src/theme.rs`. Compare new icons with their neighbours in the running app at 100 and 150 percent.

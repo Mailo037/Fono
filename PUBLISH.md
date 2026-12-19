@@ -1,47 +1,47 @@
-# Fono für Windows veröffentlichen
+# Publish Fono for Windows
 
-Diese Anleitung richtet sich an Personen, die eine Version freigeben. Für Nutzer gibt es [Installation](SETUP.md) und [Updates](docs/UPDATES.md). Die Schritte folgen dem [Installer-Workflow](.github/workflows/installer.yml).
+This guide is for people who release a version. Users can read [Setup](SETUP.md) and [Updates](docs/UPDATES.md). The steps follow the [installer workflow](.github/workflows/installer.yml).
 
-## 1. Version vorbereiten
+## 1. Prepare the version
 
-- Wähle eine neue stabile Version `X.Y.Z`. Aktualisiere `version` in [Cargo.toml](Cargo.toml) und den Eintrag für das Paket `fono` in [Cargo.lock](Cargo.lock). Prüfe, dass keine unbeabsichtigten Abhängigkeitsänderungen enthalten sind.
-- Halte die sichtbaren Änderungen, bekannte Einschränkungen und nötige Schritte nach dem Update fest. Bei Änderungen an `src/bus.rs`, `src/voice.rs` oder `Direct/plugin.rs` auf **Aktualisieren** für den Mikrofoneffekt hinweisen.
-- Schließe Fono und führe `.\build.ps1 -Test` aus. Für einen lokalen Probelauf mit Inno Setup 6 verwende `.\build.ps1 -Installer -Test`. Die Dateien landen in `dist\`. Siehe [Entwicklung](docs/DEVELOPMENT.md).
-- Prüfe den vorgesehenen Commit auf `main` und das Ergebnis von [Windows CI](.github/workflows/ci.yml). Keine Nutzerprofile, Audiodateien, Logs oder privaten Screenshots ins Release aufnehmen.
+- Choose a new stable version `X.Y.Z`. Update `version` in [Cargo.toml](Cargo.toml) and the entry for the `fono` package in [Cargo.lock](Cargo.lock). Check that there are no unintended dependency changes.
+- Write down the visible changes, known limits and any steps needed after the update. If `src/bus.rs`, `src/voice.rs` or `Direct/plugin.rs` changed, mention **Update** for the microphone effect.
+- Close Fono and run `.\build.ps1 -Test`. For a local trial run with Inno Setup 6, use `.\build.ps1 -Installer -Test`. The files end up in `dist\`. See [Development](docs/DEVELOPMENT.md).
+- Check the intended commit on `main` and the result of [Windows CI](.github/workflows/ci.yml). Do not include user profiles, audio files, logs or private screenshots in the release.
 
-## 2. Paket bauen
+## 2. Build the package
 
-Öffne [Actions → Windows-Installer vorbereiten](https://github.com/Mailo037/Fono/actions/workflows/installer.yml) und wähle **Run workflow**.
+Open [Actions → Windows-Installer vorbereiten](https://github.com/Mailo037/Fono/actions/workflows/installer.yml) and choose **Run workflow**.
 
-| Eingabe | Wert |
+| Input | Value |
 | --- | --- |
 | Branch | `main` |
-| `version` | exakt wie in Cargo.toml, ohne `v` |
-| `draft` deaktiviert | Nur das Artefakt `fono-windows`, sieben Tage verfügbar |
-| `draft` aktiviert | Zusätzlich ein unveröffentlichter Release-Entwurf mit Tag `vX.Y.Z` und generierten Notizen |
+| `version` | exactly as in Cargo.toml, without `v` |
+| `draft` off | Only the `fono-windows` artifact, available for seven days |
+| `draft` on | Also an unpublished release draft with tag `vX.Y.Z` and generated notes |
 
-Der Workflow baut und testet unter Windows. Er veröffentlicht nichts automatisch. Wenn du nach einem Probelauf einen neuen Lauf mit Entwurf startest, prüfe die Dateien **dieses** Laufs vor der Freigabe.
+The workflow builds and tests on Windows. It publishes nothing automatically. If you start a new run with a draft after a trial run, check the files of **that** run before releasing.
 
-## 3. Genau das Release-Paket prüfen
+## 3. Check exactly the release package
 
-Lade beide Dateien aus dem Entwurf oder dem entpackten Artefakt in denselben Ordner. Führe dort mit PowerShell 7 die Prüfung aus. Ersetze die Beispielversion.
+Download both files from the draft or the unpacked artifact into the same folder. Run the check there with PowerShell 7. Replace the example version.
 
 ```powershell
 $version = '0.2.0'
 $name = "Fono-$version-Setup-x64.exe"
 $hash = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
 $expected = (Get-Content -LiteralPath "$name.sha256" -Raw).Trim()
-if ($expected -cne "$hash  $name") { throw 'Prüfsumme oder Dateiname stimmt nicht.' }
-if ((Get-Item -LiteralPath $name).Length -gt 128MB) { throw 'Installer zu groß.' }
+if ($expected -cne "$hash  $name") { throw 'Checksum or file name does not match.' }
+if ((Get-Item -LiteralPath $name).Length -gt 128MB) { throw 'Installer too large.' }
 ```
 
-- Teste Neuinstallation und Upgrade in einem separaten Windows-Testprofil. Prüfe Start, Version unter **Info**, lokale Clipwiedergabe, vorhandene Einstellungen und Tastenkürzel nach dem Upgrade.
-- Vergleiche Tag, Dateiname, App-Version und Ziel-Commit des Entwurfs. Prüfe die generierten Notizen und ergänze die Schritte für Nutzer. Bei einer Abweichung die Freigabe stoppen und das Paket korrigieren.
+- Test a fresh install and an upgrade in a separate Windows test profile. Check launch, the version under **ⓘ**, local clip playback, and existing settings and shortcuts after the upgrade.
+- Compare the draft's tag, file name, app version and target commit. Check the generated notes and add the steps for users. If something differs, stop the release and fix the package.
 
-## 4. Freigeben und kontrollieren
+## 4. Release and verify
 
-Öffne den geprüften Entwurf unter [Releases](https://github.com/Mailo037/Fono/releases). Veröffentliche ihn nach Freigabe als stabiles, neuestes Release. Der Updater verwendet GitHubs `releases/latest` und erwartet `vX.Y.Z` sowie `Fono-X.Y.Z-Setup-x64.exe` mit einem von GitHub gelieferten `sha256:…`-Digest.
+Open the checked draft under [Releases](https://github.com/Mailo037/Fono/releases). Once approved, publish it as the stable, latest release. The updater uses GitHub's `releases/latest` and expects `vX.Y.Z` and `Fono-X.Y.Z-Setup-x64.exe` with a `sha256:…` digest provided by GitHub.
 
-1. Prüfe [das neueste Release](https://github.com/Mailo037/Fono/releases/latest) und die beiden Downloads. Vergleiche den Digest des Installers mit der lokalen Prüfsumme.
-2. Prüfe mit einer älteren installierten Version mit Updater **Info → Nach Updates suchen → Installieren und neu starten**. Kontrolliere anschließend Version und Profil. Die ursprünglich veröffentlichte Version 0.1.0 braucht den manuellen Download.
-3. Der [Netzwerktest](docs/DEVELOPMENT.md) `github_download` prüft zusätzlich den öffentlichen Installer im Speicher. Er führt ihn nicht aus.
+1. Check [the latest release](https://github.com/Mailo037/Fono/releases/latest) and both downloads. Compare the installer's digest with the local checksum.
+2. With an older installed version that has the updater, check **ⓘ → Check for updates → Install and restart**. Then check the version and profile. The originally released version 0.1.0 needs the manual download.
+3. The `github_download` [network test](docs/DEVELOPMENT.md#network-and-publishing) also checks the public installer in memory. It does not run it.

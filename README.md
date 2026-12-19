@@ -1,22 +1,25 @@
 # Fono
 
-**Deine Stimme und dein Soundboard in einem Mikrofon.** Mit Fono spielst du Sounds in Discord und Spielen ab, regelst deine Stimme und hörst auf dem Kopfhörer mit.
+**Your voice and your soundboard in one microphone.** Fono plays sounds in Discord and games, shapes your voice and lets you listen along on your headphones.
 
-**[Fono für Windows herunterladen](https://github.com/Mailo037/Fono/releases/latest)** · [Einrichten](SETUP.md) · [Bedienung](Anleitung.md)
+**[Download Fono for Windows](https://github.com/Mailo037/Fono/releases/latest)**
 
-Nach der Installation führt dich ein kurzer Assistent durch Kopfhörer-, Mikrofon- und Hörtest.
+Windows 10 and 11 · x64 · English and German
 
-Windows 10 und 11 · x64 · Deutsch und Englisch
+## What it does
 
-## Vom ersten Sound bis zum Sprachchat
+- **Soundboard** – Play your own clips with a click or a global shortcut, even while gaming. A green fill shows how far each sound has played.
+- **Market** – Search uwupad.me and Myinstants, preview sounds privately on your headphones and add your favourites to the soundboard.
+- **Voice** – Reduce background noise and hum, even out your volume, or change your voice with pitch, echo and reverb.
+- **Monitor** – Hear yourself on your headphones, with a volume that is separate from the mix.
+- **Works with your mic** – Other apps get the mix through your normal microphone or a virtual cable.
 
-- **Soundboard** – Zieh eigene Clips ins Fenster oder starte sie mit globalen Tastenkürzeln, während du spielst. In der Liste und in der Kachelansicht zeigt die grüne Füllung, wie weit jeder Sound ist.
-- **Marktplatz** – Durchsuche uwupad.me und Myinstants, hör dir Treffer privat auf dem Kopfhörer an und übernimm deine Favoriten ins Soundboard.
-- **Stimme** – Reduziere Hintergrundgeräusche und Brummen. Mit Noise Gate und Kompressor bestimmst du, wann deine Stimme durchkommt und wie gleichmäßig sie klingt.
-- **Mithören** – Prüfe den Klang auf dem Kopfhörer und stelle die Lautstärke für dich getrennt vom Mix ein.
+Fono does not record your voice and does not change your Windows default devices.
 
-## So kommt der Mix an
+## Learn more
 
-Mit **Fono Direct** und dem separat installierten **Equalizer APO** verwendest du dein gewohntes Mikrofon in Apps, die Windows-Audioeffekte unterstützen. Alternativ kannst du ein vorhandenes virtuelles Audiokabel nutzen. Zum lokalen Vorhören reichen Kopfhörer.
-
-Fono zeichnet deine Stimme nicht auf und verändert deine Windows-Standardgeräte nicht.
+- [Set up Fono](SETUP.md)
+- [Use Fono](docs/USAGE.md)
+- [Fix a problem](docs/TROUBLESHOOTING.md)
+- [Update Fono](docs/UPDATES.md)
+- [Build and develop Fono](https://github.com/Mailo037/Fono/blob/main/docs/DEVELOPMENT.md)

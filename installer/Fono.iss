@@ -34,6 +34,9 @@ Name: "startup"; Description: "{cm:StartupTask}"; Flags: unchecked
 german.StartupTask=Fono bei der Anmeldung minimiert starten
 english.StartupTask=Start Fono minimized at sign-in
 
+[InstallDelete]
+Type: files; Name: "{app}\Anleitung.md"
+
 [Files]
 Source: "..\target\package\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\package\Fono.exe"; DestDir: "{app}"; DestName: "Fono.exe"; Flags: ignoreversion
@@ -41,9 +44,10 @@ Source: "..\target\package\Direct\FonoDirect.dll"; DestDir: "{app}\Direct"; Flag
 Source: "..\target\package\Direct\setup.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\Direct\configure.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
 Source: "..\Direct\install.ps1"; DestDir: "{app}\Direct"; Flags: ignoreversion
-Source: "..\Anleitung.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\SETUP.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\USAGE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\TROUBLESHOOTING.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\UPDATES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
