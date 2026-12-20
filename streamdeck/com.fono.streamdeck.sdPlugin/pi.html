@@ -1,10 +1,13 @@
-<!doctype html><meta charset="utf-8"><style>body{font:13px system-ui;color:#ddd;background:#2d2d2d;padding:10px}label{display:block;margin:10px 0 4px}select,input{width:100%;box-sizing:border-box;padding:5px;background:#444;color:#fff;border:1px solid #666}</style>
-<label for="command">Befehl</label><select id="command"><option value="toggle_mix">Mix umschalten</option><option value="toggle_mute">Mikrofon stummschalten</option><option value="toggle_monitor">Monitor umschalten</option><option value="stop_clips">Clips stoppen</option><option value="play_clip">Clip abspielen</option></select>
-<label for="clipId">Clip-ID</label><input id="clipId" type="number" min="1" value="1"><label for="title">Deck-Titel (optional)</label><input id="title" placeholder="Mix">
+<!doctype html>
+<meta charset="utf-8">
+<style>body{font:13px system-ui;color:#ddd;background:#2d2d2d;padding:10px}label{display:block;margin:10px 0 4px}input{width:100%;box-sizing:border-box;padding:6px;background:#444;color:#fff;border:1px solid #666}</style>
+<label for="clipId">Clip-ID</label>
+<input id="clipId" type="number" min="1" step="1" value="1">
+<p>Die ID entspricht der Reihenfolge im Fono-Soundboard.</p>
 <script>
-let settings={}, ws, uuid; const command=document.querySelector('#command'), clipId=document.querySelector('#clipId'), title=document.querySelector('#title');
-function update(){ settings={command:command.value,clipId:clipId.value,title:title.value}; ws?.send(JSON.stringify({event:'setSettings',context:uuid,payload:settings})); }
-function apply(){ command.value=settings.command||'toggle_mix'; clipId.value=settings.clipId||1; title.value=settings.title||''; }
-['change','input'].forEach(e=>document.addEventListener(e,update));
-window.connectElgatoStreamDeckSocket=(port,id,event,info,formData)=>{uuid=id;ws=new WebSocket('ws://127.0.0.1:'+port);ws.onopen=()=>ws.send(JSON.stringify({event:'registerPropertyInspector',uuid}));ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.event==='didReceiveSettings'){settings=m.payload.settings||{};apply();}}};
+let settings={}, ws, uuid;
+const clipId=document.querySelector('#clipId');
+function apply(){clipId.value=settings.clipId||1;}
+clipId.addEventListener('change',()=>{settings={clipId:clipId.value};ws?.send(JSON.stringify({event:'setSettings',context:uuid,payload:settings}));});
+window.connectElgatoStreamDeckSocket=(port,id)=>{uuid=id;ws=new WebSocket('ws://127.0.0.1:'+port);ws.onopen=()=>ws.send(JSON.stringify({event:'registerPropertyInspector',uuid}));ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.event==='didReceiveSettings'){settings=m.payload.settings||{};apply();}}};
 </script>

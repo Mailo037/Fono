@@ -4,8 +4,17 @@ const PORT = 47832;
 const actions = new Map();
 let socket;
 
-function sendCommand(settings) {
-  const command = settings.command || 'toggle_mix';
+const commands = {
+  'com.fono.streamdeck.mix': 'toggle_mix',
+  'com.fono.streamdeck.mute': 'toggle_mute',
+  'com.fono.streamdeck.monitor': 'toggle_monitor',
+  'com.fono.streamdeck.stop': 'stop_clips',
+  'com.fono.streamdeck.clip': 'play_clip',
+};
+
+function sendCommand(action) {
+  const command = action.command;
+  const settings = action.settings;
   const body = command === 'play_clip'
     ? { command, id: Number(settings.clipId || 1) }
     : { command };
@@ -16,9 +25,9 @@ function sendCommand(settings) {
   }).catch(() => {});
 }
 
-function title(settings) {
-  if (settings.title) return settings.title;
-  return ({ toggle_mix: 'Mix', toggle_mute: 'Mute', toggle_monitor: 'Monitor', stop_clips: 'Stop', play_clip: `Clip ${settings.clipId || 1}` })[settings.command] || 'Fono';
+function title(action) {
+  if (action.command === 'play_clip') return `Clip ${action.settings.clipId || 1}`;
+  return ({ toggle_mix: 'Mix', toggle_mute: 'Mute', toggle_monitor: 'Monitor', stop_clips: 'Stop' })[action.command] || 'Fono';
 }
 
 function connectElgatoStreamDeckSocket(port, uuid, event, info, formData) {
@@ -28,24 +37,25 @@ function connectElgatoStreamDeckSocket(port, uuid, event, info, formData) {
     const message = JSON.parse(raw);
     const action = actions.get(message.context);
     if (message.event === 'willAppear') {
-      actions.set(message.context, { settings: message.payload.settings || {}, uuid: message.action });
-      setTitle(message.context, message.payload.settings || {});
+      const current = { settings: message.payload.settings || {}, uuid: message.action, command: commands[message.action] || 'toggle_mix' };
+      actions.set(message.context, current);
+      setTitle(message.context, current);
     } else if (message.event === 'keyDown' && action) {
-      sendCommand(action.settings);
+      sendCommand(action);
     } else if (message.event === 'didReceiveSettings' && action) {
       action.settings = message.payload.settings || {};
-      setTitle(message.context, action.settings);
+      setTitle(message.context, action);
     } else if (message.event === 'sendToPlugin' && action) {
       action.settings = message.payload || {};
-      setTitle(message.context, action.settings);
+      setTitle(message.context, action);
     } else if (message.event === 'willDisappear') {
       actions.delete(message.context);
     }
   });
 }
 
-function setTitle(context, settings) {
-  socket?.send(JSON.stringify({ event: 'setTitle', context, payload: { title: title(settings), target: 0 }}));
+function setTitle(context, action) {
+  socket?.send(JSON.stringify({ event: 'setTitle', context, payload: { title: title(action), target: 0 }}));
 }
 
 global.connectElgatoStreamDeckSocket = connectElgatoStreamDeckSocket;

@@ -1,6 +1,6 @@
 {
   "Name": "Fono",
-  "Version": "0.2.3",
+  "Version": "0.2.4",
   "Author": "Fono",
   "Description": "Fono-Mix, Mikrofon und Soundboard vom Stream Deck steuern.",
   "Icon": "images/fono",
@@ -12,12 +12,11 @@
   "UUID": "com.fono.streamdeck",
   "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
   "Software": { "MinimumVersion": "6.0" },
-  "Actions": [{
-    "Name": "Fono-Steuerung",
-    "UUID": "com.fono.streamdeck.command",
-    "Icon": "images/fono",
-    "Tooltip": "Fono steuern",
-    "PropertyInspectorPath": "pi.html",
-    "States": [{ "Image": "images/fono", "TitleAlignment": "middle" }]
-  }]
+  "Actions": [
+    { "Name": "Mix umschalten", "UUID": "com.fono.streamdeck.mix", "Icon": "images/mix", "Tooltip": "Fono-Mix starten oder stoppen", "States": [{ "Image": "images/mix" }] },
+    { "Name": "Mikrofon stummschalten", "UUID": "com.fono.streamdeck.mute", "Icon": "images/mute", "Tooltip": "Fono-Mikrofon stummschalten", "States": [{ "Image": "images/mute" }] },
+    { "Name": "Monitor umschalten", "UUID": "com.fono.streamdeck.monitor", "Icon": "images/monitor", "Tooltip": "Fono-Monitor umschalten", "States": [{ "Image": "images/monitor" }] },
+    { "Name": "Clips stoppen", "UUID": "com.fono.streamdeck.stop", "Icon": "images/stop", "Tooltip": "Alle Fono-Clips stoppen", "States": [{ "Image": "images/stop" }] },
+    { "Name": "Clip abspielen", "UUID": "com.fono.streamdeck.clip", "Icon": "images/clip", "Tooltip": "Einen Fono-Clip abspielen", "PropertyInspectorPath": "pi.html", "States": [{ "Image": "images/clip" }] }
+  ]
 }
