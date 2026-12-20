@@ -49,3 +49,19 @@ function setTitle(context, settings) {
 }
 
 global.connectElgatoStreamDeckSocket = connectElgatoStreamDeckSocket;
+
+// Stream Deck starts Node with the connection parameters on the command line.
+// Calling the legacy SDK entry point keeps this plugin compatible with SDK 2.
+const args = process.argv;
+const argument = name => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+if (argument('-port')) {
+  connectElgatoStreamDeckSocket(
+    argument('-port'),
+    argument('-pluginUUID'),
+    argument('-registerEvent'),
+    argument('-info'),
+  );
+}

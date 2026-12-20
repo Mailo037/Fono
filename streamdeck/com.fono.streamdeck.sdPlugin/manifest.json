@@ -1,15 +1,17 @@
 {
   "Name": "Fono",
-  "Version": "0.1.0",
+  "Version": "0.2.3",
   "Author": "Fono",
   "Description": "Fono-Mix, Mikrofon und Soundboard vom Stream Deck steuern.",
   "Icon": "images/fono",
   "CodePath": "index.js",
+  "Nodejs": { "Version": "20" },
   "SDKVersion": 2,
   "Category": "Fono",
   "CategoryIcon": "images/fono",
   "UUID": "com.fono.streamdeck",
   "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Software": { "MinimumVersion": "6.0" },
   "Actions": [{
     "Name": "Fono-Steuerung",
     "UUID": "com.fono.streamdeck.command",
