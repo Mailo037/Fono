@@ -44,10 +44,15 @@ jobs:
       - name: Tests und Windows-Installer
         shell: pwsh
         run: ./build.ps1 -Installer -Test
+      - name: Stream-Deck-Plugin
+        shell: pwsh
+        run: ./build.ps1 -Plugin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fono-windows
-          path: dist/Fono-*-Setup-x64.exe*
+          path: |
+            dist/Fono-*-Setup-x64.exe*
+            dist/Fono-*.streamDeckPlugin
           if-no-files-found: error
           retention-days: 7
 
@@ -71,4 +76,6 @@ jobs:
           $name = "Fono-$env:VERSION-Setup-x64.exe"
           $hash = (Get-FileHash -LiteralPath "dist/$name").Hash.ToLowerInvariant()
           if ((Get-Content -LiteralPath "dist/$name.sha256" -Raw).Trim() -cne "$hash  $name") { throw 'SHA-256 stimmt nicht.' }
-          gh release create "v$env:VERSION" "dist/$name" "dist/$name.sha256" --draft --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Fono $env:VERSION für Windows" --generate-notes
+          $plugin = "dist/Fono-$env:VERSION.streamDeckPlugin"
+          if (!(Test-Path -LiteralPath $plugin)) { throw 'Stream-Deck-Plugin fehlt.' }
+          gh release create "v$env:VERSION" "dist/$name" "dist/$name.sha256" $plugin --draft --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Fono $env:VERSION für Windows" --generate-notes

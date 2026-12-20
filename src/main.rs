@@ -2,6 +2,7 @@
 
 mod bus;
 mod clips;
+mod control;
 mod data;
 mod discord;
 mod engine;

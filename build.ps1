@@ -1,4 +1,4 @@
-param([switch]$Test, [switch]$Preview, [switch]$Installer)
+param([switch]$Test, [switch]$Preview, [switch]$Installer, [switch]$Plugin)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 $previous = @{}
@@ -12,6 +12,19 @@ try {
     $env:RUSTUP_TOOLCHAIN = '1.100.1-x86_64-pc-windows-msvc'
     # GPUI exceeds the Windows command line limit through sccache.
     [Environment]::SetEnvironmentVariable('RUSTC_WRAPPER','','Process')
+    if ($Plugin) {
+        $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+        $pluginPath = Join-Path $PSScriptRoot 'streamdeck\com.fono.streamdeck.sdPlugin'
+        if (!(Test-Path -LiteralPath (Join-Path $pluginPath 'package.json'))) { throw 'Stream-Deck-Plugin fehlt.' }
+        npm install --omit=dev --prefix $pluginPath
+        if ($LASTEXITCODE) { throw 'Stream-Deck-Abhängigkeiten konnten nicht installiert werden.' }
+        New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+        $archive = Join-Path $PSScriptRoot "dist\Fono-$version.streamDeckPlugin"
+        if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+        Compress-Archive -Path $pluginPath -DestinationPath $archive -Force
+        Write-Host "Stream-Deck-Plugin: $archive"
+        return
+    }
     $compiler = Join-Path $env:RUSTUP_HOME "toolchains\$env:RUSTUP_TOOLCHAIN\bin\rustc.exe"
     if (!(Test-Path -LiteralPath $compiler)) {
         if ((Get-Item -LiteralPath $PSScriptRoot).PSDrive.Free -lt 12GB) {

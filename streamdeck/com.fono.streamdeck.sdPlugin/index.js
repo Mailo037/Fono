@@ -1,0 +1,51 @@
+const WebSocket = require('ws');
+
+const PORT = 47832;
+const actions = new Map();
+let socket;
+
+function sendCommand(settings) {
+  const command = settings.command || 'toggle_mix';
+  const body = command === 'play_clip'
+    ? { command, id: Number(settings.clipId || 1) }
+    : { command };
+  fetch(`http://127.0.0.1:${PORT}/command`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function title(settings) {
+  if (settings.title) return settings.title;
+  return ({ toggle_mix: 'Mix', toggle_mute: 'Mute', toggle_monitor: 'Monitor', stop_clips: 'Stop', play_clip: `Clip ${settings.clipId || 1}` })[settings.command] || 'Fono';
+}
+
+function connectElgatoStreamDeckSocket(port, uuid, event, info, formData) {
+  socket = new WebSocket(`ws://127.0.0.1:${port}`);
+  socket.on('open', () => socket.send(JSON.stringify({ event: 'registerPlugin', uuid })));
+  socket.on('message', raw => {
+    const message = JSON.parse(raw);
+    const action = actions.get(message.context);
+    if (message.event === 'willAppear') {
+      actions.set(message.context, { settings: message.payload.settings || {}, uuid: message.action });
+      setTitle(message.context, message.payload.settings || {});
+    } else if (message.event === 'keyDown' && action) {
+      sendCommand(action.settings);
+    } else if (message.event === 'didReceiveSettings' && action) {
+      action.settings = message.payload.settings || {};
+      setTitle(message.context, action.settings);
+    } else if (message.event === 'sendToPlugin' && action) {
+      action.settings = message.payload || {};
+      setTitle(message.context, action.settings);
+    } else if (message.event === 'willDisappear') {
+      actions.delete(message.context);
+    }
+  });
+}
+
+function setTitle(context, settings) {
+  socket?.send(JSON.stringify({ event: 'setTitle', context, payload: { title: title(settings), target: 0 }}));
+}
+
+global.connectElgatoStreamDeckSocket = connectElgatoStreamDeckSocket;

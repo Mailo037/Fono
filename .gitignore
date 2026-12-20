@@ -8,6 +8,7 @@
 .env*
 *.tmp
 /target/
+/streamdeck/**/node_modules/
 /preview/
 *.log
 /Fono.exe

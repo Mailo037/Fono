@@ -1,5 +1,6 @@
 use crate::{
     clips::{self, Clip},
+    control::Command as ControlCommand,
     engine::{Engine, Preview},
     hotkeys::{Hotkeys, Shortcut},
     icons::{Glyph, icon},
@@ -318,6 +319,15 @@ impl Studio {
             message = Some(e.to_string());
             Devices::default()
         });
+        let (control_tx, control_rx) = async_channel::bounded(32);
+        crate::control::start(control_tx);
+        cx.spawn(async move |this, cx| {
+            while let Ok(command) = control_rx.recv().await {
+                if this.update(cx, |s, cx| s.handle_control(command, cx)).is_err() {
+                    break;
+                }
+            }
+        }).detach();
         devices.suggest(&mut settings);
         let pads = Pad::load(&settings);
         let next_id = pads.len() + 1;
@@ -406,6 +416,39 @@ impl Studio {
             }).detach();
         }
         studio
+    }
+
+    fn handle_control(&mut self, command: ControlCommand, cx: &mut Context<Self>) {
+        match command {
+            ControlCommand::ToggleMix => {
+                if self.live() {
+                    self.stop();
+                    self.settings.manual_live = false;
+                } else {
+                    self.settings.manual_live = true;
+                    self.start(true, cx);
+                }
+                self.save();
+            }
+            ControlCommand::ToggleMute => {
+                self.muted = !self.muted;
+                self.settings.muted = self.muted;
+                if let Some(engine) = &self.engine {
+                    engine.controls.muted.store(self.muted, Relaxed);
+                }
+                self.save();
+            }
+            ControlCommand::ToggleMonitor => {
+                self.message = None;
+                self.monitor = !self.monitor;
+                if self.live() { self.apply_monitor(); } else { self.start(false, cx); }
+                self.settings.monitor = self.monitor;
+                self.save();
+            }
+            ControlCommand::StopClips => self.stop_clips(),
+            ControlCommand::PlayClip { id } => self.trigger(id, cx),
+        }
+        cx.notify();
     }
 
     fn stop_test(&mut self) {
