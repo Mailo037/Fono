@@ -16,8 +16,14 @@ try {
         $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
         $pluginPath = Join-Path $PSScriptRoot 'streamdeck\com.fono.streamdeck.sdPlugin'
         if (!(Test-Path -LiteralPath (Join-Path $pluginPath 'package.json'))) { throw 'Stream-Deck-Plugin fehlt.' }
-        npm install --omit=dev --prefix $pluginPath
-        if ($LASTEXITCODE) { throw 'Stream-Deck-Abhängigkeiten konnten nicht installiert werden.' }
+        # Run npm inside the plugin folder: some npm versions ignore --prefix for package.json.
+        Push-Location -LiteralPath $pluginPath
+        try {
+            npm ci --omit=dev
+            if ($LASTEXITCODE) { throw 'Stream-Deck-Abhängigkeiten konnten nicht installiert werden.' }
+        } finally {
+            Pop-Location
+        }
         New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
         $archive = Join-Path $PSScriptRoot "dist\Fono-$version.streamDeckPlugin"
         if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
