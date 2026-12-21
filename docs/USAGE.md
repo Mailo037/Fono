@@ -12,6 +12,8 @@
 | **Turn off microphone** | Mutes your voice in the running mix. Clips keep playing. |
 | **Stop mix** | Ends the mixing. In direct mode, other apps hear the original microphone again. |
 
+If a device disconnects, the mix and Monitor continue once the same device is back. **Stop mix** ends the waiting. In direct mode, other apps can hear the original microphone for a few seconds after it returns, even if it is muted in Fono.
+
 To mute yourself safely, turn off the microphone on the device or in the target app. To release all audio routes, also stop Monitor and playback, or close Fono.
 
 ## Soundboard
@@ -50,4 +52,4 @@ Right-click opens a menu almost everywhere: on a clip (also through **•••*
 
 **?** opens the help. **ⓘ** shows the version, build, audio route and update check. The sun or moon button switches between the dark and the light look. Dark is the default. **DE/EN** switches the language. Until you choose one, Fono follows the Windows language.
 
-Fono stores devices, levels, switches, shortcuts and file paths in `%LOCALAPPDATA%\Fono\fono.json`. Downloads are next to it in `Clips`. If you had started the mix manually or turned on Monitor, they can open the microphone again on the next launch. Single sounds never start by themselves. Fono does not record a microphone track.
+Fono stores devices, levels, switches, shortcuts and file paths in `%LOCALAPPDATA%\Fono\fono.json` and keeps a copy in `fono.backup.json`. If the settings are damaged, Fono loads the copy and keeps the damaged file as `fono.damaged-1.json`. Downloads are next to it in `Clips`. If you had started the mix manually or turned on Monitor, they can open the microphone again on the next launch. Single sounds never start by themselves. Fono does not record a microphone track.

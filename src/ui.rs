@@ -6,7 +6,7 @@ use crate::{
     icons::{Glyph, app_icon, icon},
     lang::t,
     market::{self, Sound, Source},
-    routing::{Devices, Playback, Settings, WindowsCables},
+    routing::{Devices, Dropout, Origin, Playback, Settings, WindowsCables},
     theme::*,
 };
 use gpui::{prelude::*, *};
@@ -338,6 +338,10 @@ pub struct Studio {
     loading: Option<usize>,
     scroll: ScrollHandle,
     auto: crate::discord::AutoMix,
+    /// What a missing device interrupted. It comes back with the device.
+    waiting: Dropout,
+    /// Only the latest wait may reopen devices.
+    wait: usize,
     setup_needed: bool,
     setting_up: bool,
     visible: bool,
@@ -354,14 +358,16 @@ impl Studio {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut message = None;
         let profile = Settings::load();
         let profile_readable = profile.is_ok();
-        let mut settings = profile.unwrap_or_else(|_| {
-            message = Some(t("Einstellungen unlesbar. Geräte prüfen.", "Settings unreadable. Check the devices.").into());
-            Settings::default()
-        });
+        let (mut settings, origin) = profile.unwrap_or_default();
         crate::lang::set_english(settings.english.unwrap_or_else(crate::lang::system_english));
+        let mut message = match origin {
+            _ if !profile_readable => Some(t("Einstellungen unlesbar. Geräte prüfen.", "Settings unreadable. Check the devices.")),
+            Origin::Profile => None,
+            Origin::Backup => Some(t("Einstellungen waren beschädigt. Sicherung geladen.", "Settings were damaged. Backup loaded.")),
+            Origin::Reset => Some(t("Einstellungen waren beschädigt und sind zurückgesetzt. Die alte Datei bleibt erhalten.", "Settings were damaged and have been reset. The old file is kept.")),
+        }.map(String::from);
         set_light(settings.light);
         let devices = Devices::scan(&WindowsCables).unwrap_or_else(|e| {
             message = Some(e.to_string());
@@ -430,6 +436,8 @@ impl Studio {
             loading: None,
             scroll: ScrollHandle::new(),
             auto: Default::default(),
+            waiting: Dropout::default(),
+            wait: 0,
             setup_needed: false,
             setting_up: false,
             visible: window.is_visible(),
@@ -475,7 +483,10 @@ impl Studio {
             studio.auto.manual(false);
         }
         if studio.settings.manual_live || studio.settings.monitor {
+            // Opening devices clears the message. Damaged settings matter more.
+            let note = studio.message.clone().filter(|_| origin != Origin::Profile);
             studio.restore(cx);
+            studio.message = note.or(studio.message);
         }
         if crate::update::installed() {
             if std::env::var_os("FONO_UPDATE_FAILED").is_some() {
@@ -531,10 +542,13 @@ impl Studio {
     }
 
     fn set_mix(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.live() == on && self.settings.manual_live == on { return; }
+        let waiting = std::mem::take(&mut self.waiting.mix);
+        if !waiting && self.live() == on && self.settings.manual_live == on { return; }
         self.auto.manual(on);
         if self.live() != on { self.start(on, cx); }
-        self.settings.manual_live = self.live();
+        // Starting by hand tries at once. If the device is still gone, keep waiting for it.
+        self.waiting.mix = on && waiting && !self.live() && !self.setup_needed;
+        self.settings.manual_live = self.live() || self.waiting.mix;
         self.settings.auto_paused = !self.settings.direct && self.settings.auto_discord && self.auto.paused();
         self.save();
     }
@@ -550,13 +564,15 @@ impl Studio {
     }
 
     fn set_monitor(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.monitor == on && self.settings.monitor == on { return; }
+        let waiting = std::mem::take(&mut self.waiting.monitor);
+        if !waiting && self.monitor == on && self.settings.monitor == on { return; }
         self.message = None;
         if self.monitor != on {
             self.monitor = on;
             if self.live() { self.apply_monitor(); } else { self.start(false, cx); }
         }
-        self.settings.monitor = self.monitor;
+        self.waiting.monitor = on && waiting && !self.monitor;
+        self.settings.monitor = self.monitor || self.waiting.monitor;
         self.save();
     }
 
@@ -641,42 +657,90 @@ impl Studio {
     fn restore(&mut self, cx: &mut Context<Self>) {
         self.monitor = self.settings.monitor;
         self.start(self.settings.manual_live, cx);
-        if !self.needs_retry() {
+        // USB and Bluetooth can become available a few seconds after logon.
+        self.keep_waiting(Dropout {
+            mix: self.settings.manual_live,
+            monitor: self.settings.monitor,
+        }, cx);
+    }
+
+    /// Brings the mix and Monitor back once their devices are there again.
+    /// Never substitutes another device or overrides a stop by the user.
+    fn wait_for_devices(&mut self, waiting: Dropout, cx: &mut Context<Self>) {
+        self.waiting = waiting;
+        self.wait += 1;
+        if !waiting.any() {
             return;
         }
-        // USB and Bluetooth can become available a few seconds after logon.
-        // Never substitute another device or override a subsequent user stop.
+        let wait = self.wait;
         cx.spawn(async move |this, cx| {
-            for delay in [2, 4, 8, 16] {
+            // A device that is there but does not open is busy or blocked.
+            let mut attempts = 5;
+            let mut delay = 1;
+            loop {
                 cx.background_executor()
                     .timer(Duration::from_secs(delay))
                     .await;
-                let retry = this.update(cx, |s, cx| {
-                    if !s.needs_retry() {
+                delay = 2;
+                let devices = cx
+                    .background_spawn(async { Devices::scan(&WindowsCables) })
+                    .await;
+                let Ok(true) = this.update(cx, |s, cx| {
+                    if s.wait != wait {
                         return false;
                     }
-                    if s.live() {
-                        s.refresh();
-                        s.monitor = true;
-                        s.apply_monitor();
-                    } else {
-                        s.monitor = s.settings.monitor;
-                        s.start(s.settings.manual_live, cx);
+                    s.waiting.mix &= !s.live();
+                    s.waiting.monitor &= !s.monitor;
+                    // Discord auto owns this mix and starts a new one itself.
+                    if !s.settings.manual_live && !s.auto.active() {
+                        s.waiting.mix = false;
                     }
-                    cx.notify();
-                    s.needs_retry()
-                });
-                if !matches!(retry, Ok(true)) {
+                    if let Ok(devices) = &devices
+                        && !s.guiding()
+                        && s.menu.is_none()
+                        && s.reconnect(devices, cx)
+                    {
+                        attempts -= 1;
+                        if attempts == 0 {
+                            s.waiting = Dropout::default();
+                        }
+                        cx.notify();
+                    }
+                    s.waiting.any()
+                }) else {
                     break;
-                }
+                };
             }
         })
         .detach();
     }
 
-    fn needs_retry(&self) -> bool {
-        (self.settings.manual_live && !self.live() && !self.setup_needed)
-            || (self.settings.monitor && !self.monitor)
+    /// Waits on for whatever a new choice did not bring back.
+    fn keep_waiting(&mut self, waiting: Dropout, cx: &mut Context<Self>) {
+        self.wait_for_devices(Dropout {
+            mix: waiting.mix && !self.live() && !self.setup_needed,
+            monitor: waiting.monitor && !self.monitor,
+        }, cx);
+    }
+
+    /// Reopens what is ready. Returns false if every awaited device is still missing.
+    fn reconnect(&mut self, devices: &Devices, cx: &mut Context<Self>) -> bool {
+        let ready = self.waiting.ready(devices, &self.settings);
+        if !ready.any() {
+            return false;
+        }
+        self.monitor |= ready.monitor;
+        if ready.mix {
+            self.start(true, cx);
+        } else if self.live() {
+            self.refresh();
+            self.apply_monitor();
+        } else {
+            self.start(false, cx);
+        }
+        self.waiting.mix &= !self.live() && !self.setup_needed;
+        self.waiting.monitor &= !self.monitor;
+        true
     }
 
     fn watch_discord(cx: &mut Context<Self>) {
@@ -895,7 +959,10 @@ impl Studio {
     fn choose(&mut self, which: Choice, index: usize, cx: &mut Context<Self>) {
         self.menu = None;
         self.message = None;
-        let mut live = self.live();
+        // A new choice also replaces the device Fono is waiting for.
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut live = self.live() || waiting.mix;
+        self.monitor |= waiting.monitor;
         match which {
             Choice::Mic => {
                 let Some(mic) = self
@@ -934,6 +1001,7 @@ impl Studio {
                 self.settings.auto_paused = false;
                 self.auto = Default::default();
                 self.start(live, cx);
+                self.keep_waiting(Dropout { mix: waiting.mix && live, ..waiting }, cx);
                 if switched && !guiding && self.message.is_none() {
                     self.message = Some(format!("{} {}",
                         t("Der Mix startet, sobald Discord diesen Eingang nutzt:", "The mix starts once Discord uses this input:"),
@@ -946,10 +1014,11 @@ impl Studio {
         }
         if !live && !self.monitor {
             self.stop();
-        } else if which == Choice::Phones {
+        } else if which == Choice::Phones && !waiting.any() {
             self.apply_monitor();
-        } else if which == Choice::Mic || live {
+        } else if which == Choice::Mic || live || waiting.any() {
             self.start(live, cx);
+            self.keep_waiting(waiting, cx);
         }
         self.save();
         cx.notify();
@@ -994,12 +1063,19 @@ impl Studio {
                     studio.meter = peak.max(studio.meter - 0.09 * tick as f32 / 80.);
                     let connecting = engine.connecting();
                     if engine.failed() {
+                        let waiting = Dropout {
+                            mix: studio.live() || studio.waiting.mix,
+                            monitor: studio.monitor && !studio.test_monitor || studio.waiting.monitor,
+                        };
                         studio.stop();
-                        studio.auto.manual(false);
                         studio.monitor = false;
-                        studio.message = Some(
-                            t("Gerät getrennt. Bitte Geräte aktualisieren und neu starten.", "Device disconnected. Refresh the devices and start again.").into(),
-                        );
+                        studio.test_monitor = false;
+                        studio.wait_for_devices(waiting, cx);
+                        studio.message = Some(if waiting.any() {
+                            t("Gerät getrennt. Fono macht weiter, sobald es wieder da ist.", "Device disconnected. Fono continues once it is back.")
+                        } else {
+                            t("Gerät getrennt.", "Device disconnected.")
+                        }.into());
                     } else if engine.effect_missing() {
                         studio.start(false, cx);
                         studio.setup_needed = true;
@@ -1007,13 +1083,23 @@ impl Studio {
                         cx.notify();
                         return false;
                     } else if engine.monitor_failed() {
+                        let waiting = Dropout {
+                            monitor: !studio.test_monitor || studio.waiting.monitor,
+                            ..studio.waiting
+                        };
                         studio.monitor = false;
+                        studio.test_monitor = false;
                         if studio.live() {
                             studio.apply_monitor();
                         } else {
                             studio.stop();
                         }
-                        studio.message = Some(t("Kopfhörer getrennt.", "Headphones disconnected.").into());
+                        studio.wait_for_devices(waiting, cx);
+                        studio.message = Some(if waiting.monitor {
+                            t("Kopfhörer getrennt. Mithören geht weiter, sobald sie wieder da sind.", "Headphones disconnected. Monitor continues once they are back.")
+                        } else {
+                            t("Kopfhörer getrennt.", "Headphones disconnected.")
+                        }.into());
                     } else if engine.previewing_clip() && !busy {
                         studio.stop();
                     } else if !studio.visible
