@@ -58,6 +58,7 @@ pub fn decode_bytes(data: Vec<u8>, ext: &str) -> Result<Arc<Clip>> {
 }
 
 fn decode_source(source: Box<dyn MediaSource>, ext: &str) -> Result<Arc<Clip>> {
+    let damaged = || t("Clip beschädigt oder nicht unterstützt.", "Clip damaged or not supported.");
     let stream = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if !ext.is_empty() {
@@ -76,6 +77,7 @@ fn decode_source(source: Box<dyn MediaSource>, ext: &str) -> Result<Arc<Clip>> {
     let id = track.id;
     let mut samples = Vec::new();
     let mut rate = 0;
+    let (mut good, mut bad) = (0, 0);
     loop {
         let packet = match format.next_packet() {
             Ok(p) => p,
@@ -85,9 +87,16 @@ fn decode_source(source: Box<dyn MediaSource>, ext: &str) -> Result<Arc<Clip>> {
         if packet.track_id() != id {
             continue;
         }
-        let audio = decoder
-            .decode(&packet)
-            .context(t("Clip beschädigt oder nicht unterstützt.", "Clip damaged or not supported."))?;
+        let audio = match decoder.decode(&packet) {
+            Ok(audio) => audio,
+            // Only this packet is lost. Other players skip it too.
+            Err(Error::DecodeError(_)) => {
+                bad += 1;
+                continue;
+            }
+            Err(e) => return Err(e).context(damaged()),
+        };
+        good += 1;
         let spec = *audio.spec();
         let channels = spec.channels.count();
         ensure!(
@@ -112,6 +121,7 @@ fn decode_source(source: Box<dyn MediaSource>, ext: &str) -> Result<Arc<Clip>> {
             }
         }));
     }
+    ensure!(bad <= good, damaged());
     ensure!(!samples.is_empty(), t("Clip ist leer.", "Clip is empty."));
     Ok(Arc::new(Clip {
         samples: samples.into_boxed_slice(),
@@ -179,6 +189,23 @@ pub fn cues() -> Vec<((&'static str, &'static str), Arc<Clip>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn skips_a_damaged_spot_in_an_mp3() {
+        let data = include_bytes!("../assets/test/tone.mp3");
+        let whole = decode_bytes(data.to_vec(), "mp3").unwrap();
+        // Scan for damage the decoder reports. Losing it must not lose the clip.
+        let mut skipped = 0;
+        for start in (data.len() / 3..data.len() / 2).step_by(7) {
+            let mut broken = data.to_vec();
+            broken[start..start + 60].iter_mut().enumerate()
+                .for_each(|(i, b)| *b = (i * 151 + start) as u8);
+            let clip = decode_bytes(broken, "mp3").unwrap();
+            assert!(clip.samples.len() * 10 > whole.samples.len() * 7);
+            skipped += (clip.samples.len() < whole.samples.len()) as u32;
+        }
+        assert!(skipped > 0);
+    }
+
     #[test]
     fn imports_stereo_wave_as_mono_and_rejects_bad_file() {
         let file = std::env::current_dir()
