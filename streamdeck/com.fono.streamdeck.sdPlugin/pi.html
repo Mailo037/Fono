@@ -85,7 +85,7 @@ window.connectElgatoStreamDeckSocket = (port,id,event,info,actionInfo) => {
     if (m.event !== 'sendToPropertyInspector') return;
     clips = m.payload.clips || [];
     render();
-    if (!m.payload.clips) statusText.textContent='Fono 0.2.5 oder neuer starten';
+    if (!m.payload.clips) statusText.textContent='Fono starten';
     if (settings.clipId && selected()) choose(selected().key);
   };
 };

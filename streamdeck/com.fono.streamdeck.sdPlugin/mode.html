@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<style>
+body{margin:6px 8px;color:#ccc;font:12px "Segoe UI",sans-serif;color-scheme:dark}
+main{display:grid;grid-template-columns:68px 1fr;gap:6px;align-items:center}
+label{text-align:right;color:#aaa}
+select{box-sizing:border-box;width:100%;height:28px;padding:0 6px;font:inherit;color:#eee;background:#404040;border:0;border-radius:6px;outline:none}
+select:focus{box-shadow:inset 0 0 0 1px #85e1bd}
+small{grid-column:2;color:#bbb;font-size:11px}
+</style>
+<main>
+<label for="mode">Taste</label>
+<select id="mode"></select>
+<small>Die Taste zeigt immer, was Fono gerade macht.</small>
+</main>
+<script>
+const select = document.querySelector('select');
+const names = {
+  mix: ['Umschalten', 'Nur starten', 'Nur stoppen'],
+  mute: ['Umschalten', 'Nur stumm', 'Nur einschalten'],
+  monitor: ['Umschalten', 'Nur an', 'Nur aus'],
+};
+let ws, uuid, action, settings = {};
+function fill(kind) {
+  const [toggle, on, off] = names[kind] || names.monitor;
+  select.replaceChildren(new Option(toggle, 'toggle'), new Option(on, 'on'), new Option(off, 'off'));
+  select.value = settings.mode || 'toggle';
+}
+select.onchange = () => {
+  settings = {...settings, mode: select.value};
+  if (ws?.readyState === 1) ws.send(JSON.stringify({event: 'setSettings', context: uuid, payload: settings}));
+};
+window.connectElgatoStreamDeckSocket = (port, id, event, info, actionInfo) => {
+  const data = JSON.parse(actionInfo);
+  settings = data.payload.settings || {};
+  action = data.action;
+  uuid = id;
+  if (!String(JSON.parse(info).application?.language || 'de').startsWith('de')) {
+    names.mix = ['Toggle', 'Start only', 'Stop only'];
+    names.mute = ['Toggle', 'Mute only', 'Unmute only'];
+    names.monitor = ['Toggle', 'On only', 'Off only'];
+    document.querySelector('label').textContent = 'Key';
+    document.querySelector('small').textContent = 'The key always shows what Fono is doing.';
+  }
+  fill(action.split('.').pop());
+  ws = new WebSocket('ws://127.0.0.1:' + port);
+  ws.onopen = () => ws.send(JSON.stringify({event, uuid}));
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.event === 'didReceiveSettings') {settings = m.payload.settings || {}; select.value = settings.mode || 'toggle';}
+  };
+};
+</script>
+</html>

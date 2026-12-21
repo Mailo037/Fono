@@ -500,6 +500,19 @@ impl Studio {
                 let _ = reply.send(serde_json::Value::Array(clips).to_string());
                 return;
             }
+            ControlCommand::State { reply } => {
+                let playing: serde_json::Map<_, _> = self.engine.as_ref().map(|engine| {
+                    self.pads.iter().filter_map(|pad| {
+                        engine.controls.progress(pad.id).map(|p| (pad.deck_key(), p.into()))
+                    }).collect()
+                }).unwrap_or_default();
+                let busy = self.engine.as_ref().is_some_and(|e| e.controls.busy());
+                let _ = reply.send(serde_json::json!({
+                    "mix": self.live(), "muted": self.muted, "monitor": self.monitor,
+                    "busy": busy, "playing": playing
+                }).to_string());
+                return;
+            }
             ControlCommand::ToggleMix => self.set_mix(!self.live(), cx),
             ControlCommand::SetMix { on } => self.set_mix(on, cx),
             ControlCommand::ToggleMute => self.set_mute(!self.muted),

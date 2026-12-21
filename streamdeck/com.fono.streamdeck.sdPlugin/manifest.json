@@ -1,8 +1,8 @@
 {
   "Name": "Fono",
-  "Version": "0.3.0",
+  "Version": "0.3.1",
   "Author": "Fono",
-  "Description": "Fono-Mix, Mikrofon und Soundboard vom Stream Deck steuern.",
+  "Description": "Fono vom Stream Deck steuern. Die Tasten zeigen live, was Fono gerade macht.",
   "Icon": "images/fono",
   "CodePath": "index.js",
   "Nodejs": {
@@ -23,16 +23,92 @@
   },
   "Actions": [
     {
-      "Name": "Mix umschalten",
+      "Name": "Mix",
       "UUID": "com.fono.streamdeck.mix",
       "Icon": "images/mix",
-      "Tooltip": "Fono-Mix umschalten",
+      "Tooltip": "Fono-Mix an oder aus. Die Taste zeigt, ob er läuft.",
+      "PropertyInspectorPath": "mode.html",
       "States": [
         {
           "Image": "images/key-mix",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
+      ],
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "Name": "Mikrofon",
+      "UUID": "com.fono.streamdeck.mute",
+      "Icon": "images/mute",
+      "Tooltip": "Mikrofon stumm oder an. Die Taste zeigt, ob es stumm ist.",
+      "PropertyInspectorPath": "mode.html",
+      "States": [
+        {
+          "Image": "images/key-mute",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "Name": "Mithören",
+      "UUID": "com.fono.streamdeck.monitor",
+      "Icon": "images/monitor",
+      "Tooltip": "Selbst hören an oder aus. Die Taste zeigt, ob es an ist.",
+      "PropertyInspectorPath": "mode.html",
+      "States": [
+        {
+          "Image": "images/key-monitor",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "Name": "Clip",
+      "UUID": "com.fono.streamdeck.clip",
+      "Icon": "images/clip",
+      "Tooltip": "Einen Clip abspielen. Die Taste zeigt, wenn er läuft.",
+      "PropertyInspectorPath": "pi.html",
+      "States": [
+        {
+          "Image": "images/key-clip",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "Name": "Alles stoppen",
+      "UUID": "com.fono.streamdeck.stop",
+      "Icon": "images/stop",
+      "Tooltip": "Alle Clips stoppen.",
+      "States": [
+        {
+          "Image": "images/key-stop",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     },
     {
@@ -40,12 +116,17 @@
       "UUID": "com.fono.streamdeck.mix_on",
       "Icon": "images/mix_on",
       "Tooltip": "Fono-Mix starten",
+      "VisibleInActionsList": false,
       "States": [
         {
           "Image": "images/key-mix_on",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     },
     {
@@ -53,38 +134,17 @@
       "UUID": "com.fono.streamdeck.mix_off",
       "Icon": "images/mix_off",
       "Tooltip": "Fono-Mix stoppen",
+      "VisibleInActionsList": false,
       "States": [
         {
           "Image": "images/key-mix_off",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
-      ]
-    },
-    {
-      "Name": "Mikrofon umschalten",
-      "UUID": "com.fono.streamdeck.mute",
-      "Icon": "images/mute",
-      "Tooltip": "Fono-Mikrofon umschalten",
-      "States": [
-        {
-          "Image": "images/key-mute",
-          "TitleAlignment": "bottom",
-          "FontSize": 10
-        }
-      ]
-    },
-    {
-      "Name": "Mikrofon an",
-      "UUID": "com.fono.streamdeck.mute_off",
-      "Icon": "images/mute_off",
-      "Tooltip": "Fono-Mikrofon einschalten",
-      "States": [
-        {
-          "Image": "images/key-mute_off",
-          "TitleAlignment": "bottom",
-          "FontSize": 10
-        }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     },
     {
@@ -92,78 +152,71 @@
       "UUID": "com.fono.streamdeck.mute_on",
       "Icon": "images/mute_on",
       "Tooltip": "Fono-Mikrofon stummschalten",
+      "VisibleInActionsList": false,
       "States": [
         {
           "Image": "images/key-mute_on",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     },
     {
-      "Name": "Selber hören an",
+      "Name": "Mikrofon an",
+      "UUID": "com.fono.streamdeck.mute_off",
+      "Icon": "images/mute_off",
+      "Tooltip": "Fono-Mikrofon einschalten",
+      "VisibleInActionsList": false,
+      "States": [
+        {
+          "Image": "images/key-mute_off",
+          "ShowTitle": true,
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "Name": "Mithören an",
       "UUID": "com.fono.streamdeck.monitor_on",
       "Icon": "images/monitor_on",
       "Tooltip": "Fono-Monitor einschalten",
+      "VisibleInActionsList": false,
       "States": [
         {
           "Image": "images/key-monitor_on",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     },
     {
-      "Name": "Selber hören aus",
+      "Name": "Mithören aus",
       "UUID": "com.fono.streamdeck.monitor_off",
       "Icon": "images/monitor_off",
       "Tooltip": "Fono-Monitor ausschalten",
+      "VisibleInActionsList": false,
       "States": [
         {
           "Image": "images/key-monitor_off",
+          "ShowTitle": true,
           "TitleAlignment": "bottom",
           "FontSize": 10
         }
-      ]
-    },
-    {
-      "Name": "Selber hören umschalten",
-      "UUID": "com.fono.streamdeck.monitor",
-      "Icon": "images/monitor",
-      "Tooltip": "Fono-Monitor umschalten",
-      "States": [
-        {
-          "Image": "images/key-monitor",
-          "TitleAlignment": "bottom",
-          "FontSize": 10
-        }
-      ]
-    },
-    {
-      "Name": "Clips stoppen",
-      "UUID": "com.fono.streamdeck.stop",
-      "Icon": "images/stop",
-      "Tooltip": "Alle Fono-Clips stoppen",
-      "States": [
-        {
-          "Image": "images/key-stop",
-          "TitleAlignment": "bottom",
-          "FontSize": 10
-        }
-      ]
-    },
-    {
-      "Name": "Clip abspielen",
-      "UUID": "com.fono.streamdeck.clip",
-      "Icon": "images/clip",
-      "Tooltip": "Einen Fono-Clip abspielen",
-      "PropertyInspectorPath": "pi.html",
-      "States": [
-        {
-          "Image": "images/key-clip",
-          "TitleAlignment": "bottom",
-          "FontSize": 10
-        }
+      ],
+      "Controllers": [
+        "Keypad"
       ]
     }
   ]
