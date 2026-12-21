@@ -3,7 +3,7 @@ use crate::{
     control::Command as ControlCommand,
     engine::{Engine, Preview},
     hotkeys::{Hotkeys, Shortcut},
-    icons::{Glyph, icon},
+    icons::{Glyph, app_icon, icon},
     lang::t,
     market::{self, Sound, Source},
     routing::{Devices, Playback, Settings, WindowsCables},
@@ -44,7 +44,6 @@ enum Gain {
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Board,
-    Voice,
     Market,
 }
 
@@ -146,9 +145,23 @@ fn on_board(settings: &Settings, sound: &Sound) -> bool {
     settings.downloads.get(&sound.audio).is_some_and(|path| settings.files.contains(path))
 }
 
+/// How a pointer move maps to a level.
+#[derive(Clone, Copy)]
+enum Axis {
+    /// Left to right across a slider.
+    Across,
+    /// Bottom to top along a fader.
+    Up,
+    /// Up and down over a knob, starting from its current level.
+    Turn(f32),
+}
+
 struct Drag {
     gain: Gain,
+    axis: Axis,
+    /// Left or top edge, or the pointer height where a knob turn started.
     start: f32,
+    /// Length of the track, or the distance for a full knob turn.
     width: f32,
 }
 
@@ -214,6 +227,11 @@ impl Pad {
         }
     }
 
+    fn deck_key(&self) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.identity().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     fn deletable(&self) -> bool {
         market::folder().is_ok_and(|folder| self.deletable_in(&folder))
     }
@@ -233,6 +251,30 @@ impl Pad {
             None => &self.name,
         }
     }
+}
+
+/// A part of the desk.
+#[derive(Clone, Copy, PartialEq)]
+enum Strip {
+    Mic,
+    Clips,
+    Monitor,
+    Output,
+}
+
+/// What a right-click menu belongs to.
+#[derive(Clone)]
+enum Target {
+    Pad(usize),
+    Sound(Sound),
+    Strip(Strip),
+    Knob { gain: Option<Gain>, on: bool, flip: fn(&mut crate::routing::Voice) },
+}
+
+/// A right-click menu at the pointer.
+struct Popup {
+    at: Point<Pixels>,
+    target: Target,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -301,6 +343,11 @@ pub struct Studio {
     visible: bool,
     tab: Tab,
     market: Market,
+    /// Soundboard tiles per row, from the window width.
+    columns: usize,
+    /// The window is too narrow for the voice rack next to the desk.
+    rack_below: bool,
+    popup: Option<Popup>,
 }
 
 impl Studio {
@@ -315,6 +362,7 @@ impl Studio {
             Settings::default()
         });
         crate::lang::set_english(settings.english.unwrap_or_else(crate::lang::system_english));
+        set_light(settings.light);
         let devices = Devices::scan(&WindowsCables).unwrap_or_else(|e| {
             message = Some(e.to_string());
             Devices::default()
@@ -387,6 +435,9 @@ impl Studio {
             visible: window.is_visible(),
             tab: Tab::Board,
             market: Market::default(),
+            columns: 4,
+            rack_below: false,
+            popup: None,
         };
         for pad in &studio.pads {
             if let Some(&key) = studio.settings.shortcuts.get(&pad.identity()) {
@@ -396,6 +447,28 @@ impl Studio {
                     studio.message = Some(format!("{} · {}", pad.title(),
                         t("Kürzel ist belegt oder ungültig.", "Shortcut unavailable or invalid.")));
                 }
+            }
+        }
+        // Development aid: open a panel at start, e.g. FONO_PANEL=filters.
+        #[cfg(debug_assertions)]
+        if let Ok(name) = std::env::var("FONO_PANEL") {
+            studio.panel = match name.as_str() {
+                "help" => Some(Panel::Help),
+                "info" => Some(Panel::Info),
+                "playback" => Some(Panel::Playback),
+                "filters" => Some(Panel::Filters(Filters::default())),
+                "guide" => Some(Panel::Headphones),
+                "discord" => Some(Panel::Discord),
+                _ => studio.panel,
+            };
+            match name.as_str() {
+                "mic" => studio.menu = Some(Choice::Mic),
+                "clip" => studio.editor = studio.pads.first().map(|pad| (pad.id, ClipAction::Options)),
+                "popup" => studio.popup = studio.pads.first().map(|pad| Popup {
+                    at: point(px(500.), px(200.)),
+                    target: Target::Pad(pad.id),
+                }),
+                _ => {}
             }
         }
         if studio.settings.auto_paused {
@@ -420,35 +493,58 @@ impl Studio {
 
     fn handle_control(&mut self, command: ControlCommand, cx: &mut Context<Self>) {
         match command {
-            ControlCommand::ToggleMix => {
-                if self.live() {
-                    self.stop();
-                    self.settings.manual_live = false;
-                } else {
-                    self.settings.manual_live = true;
-                    self.start(true, cx);
-                }
-                self.save();
+            ControlCommand::List { reply } => {
+                let clips: Vec<_> = self.pads.iter().map(|pad| serde_json::json!({
+                    "id": pad.id, "key": pad.deck_key(), "name": pad.title()
+                })).collect();
+                let _ = reply.send(serde_json::Value::Array(clips).to_string());
+                return;
             }
-            ControlCommand::ToggleMute => {
-                self.muted = !self.muted;
-                self.settings.muted = self.muted;
-                if let Some(engine) = &self.engine {
-                    engine.controls.muted.store(self.muted, Relaxed);
-                }
-                self.save();
-            }
-            ControlCommand::ToggleMonitor => {
-                self.message = None;
-                self.monitor = !self.monitor;
-                if self.live() { self.apply_monitor(); } else { self.start(false, cx); }
-                self.settings.monitor = self.monitor;
-                self.save();
-            }
+            ControlCommand::ToggleMix => self.set_mix(!self.live(), cx),
+            ControlCommand::SetMix { on } => self.set_mix(on, cx),
+            ControlCommand::ToggleMute => self.set_mute(!self.muted),
+            ControlCommand::SetMute { on } => self.set_mute(on),
+            ControlCommand::ToggleMonitor => self.set_monitor(!self.monitor, cx),
+            ControlCommand::SetMonitor { on } => self.set_monitor(on, cx),
             ControlCommand::StopClips => self.stop_clips(),
             ControlCommand::PlayClip { id } => self.trigger(id, cx),
+            ControlCommand::PlayKey { key } => {
+                if let Some(pad) = self.pads.iter().find(|p| p.deck_key() == key) {
+                    self.trigger(pad.id, cx);
+                }
+            }
         }
         cx.notify();
+    }
+
+    fn set_mix(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.live() == on && self.settings.manual_live == on { return; }
+        self.auto.manual(on);
+        if self.live() != on { self.start(on, cx); }
+        self.settings.manual_live = self.live();
+        self.settings.auto_paused = !self.settings.direct && self.settings.auto_discord && self.auto.paused();
+        self.save();
+    }
+
+    fn set_mute(&mut self, on: bool) {
+        if self.muted == on { return; }
+        self.muted = on;
+        self.settings.muted = on;
+        if let Some(engine) = &self.engine {
+            engine.controls.muted.store(on, Relaxed);
+        }
+        self.save();
+    }
+
+    fn set_monitor(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.monitor == on && self.settings.monitor == on { return; }
+        self.message = None;
+        if self.monitor != on {
+            self.monitor = on;
+            if self.live() { self.apply_monitor(); } else { self.start(false, cx); }
+        }
+        self.settings.monitor = self.monitor;
+        self.save();
     }
 
     fn stop_test(&mut self) {
@@ -927,11 +1023,17 @@ impl Studio {
         .detach();
     }
 
-    fn adjust(&mut self, x: f32, cx: &mut Context<Self>) {
+    fn adjust(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = &self.drag else {
             return;
         };
-        let factor = ((x - drag.start) / drag.width).clamp(0., 1.);
+        let (x, y) = (f32::from(position.x), f32::from(position.y));
+        let factor = match drag.axis {
+            Axis::Across => (x - drag.start) / drag.width,
+            Axis::Up => 1. - (y - drag.start) / drag.width,
+            Axis::Turn(from) => from + (drag.start - y) / drag.width,
+        }
+        .clamp(0., 1.);
         if matches!(drag.gain, Gain::Pitch) {
             self.settings.voice.pitch = (crate::voice::PITCH_MIN as f32
                 + factor * (crate::voice::PITCH_MAX - crate::voice::PITCH_MIN) as f32).round() as i32;
@@ -968,6 +1070,39 @@ impl Studio {
         if let Some(engine) = &self.engine {
             engine.controls.levels(&self.settings);
         }
+    }
+
+    fn open_popup(&mut self, at: Point<Pixels>, target: Target, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.message = None;
+        self.popup = Some(Popup { at, target });
+        cx.notify();
+    }
+
+    /// Puts a level back to the value of a new profile.
+    fn reset_level(&mut self, gain: Gain, cx: &mut Context<Self>) {
+        let fresh = Settings::default();
+        let voice = fresh.voice;
+        let current = &mut self.settings.voice;
+        match gain {
+            Gain::Mic => self.settings.mic_gain = fresh.mic_gain,
+            Gain::Monitor => self.settings.monitor_gain = fresh.monitor_gain,
+            Gain::Board => self.settings.clip_gain = fresh.clip_gain,
+            Gain::Denoise => current.denoise_level = voice.denoise_level,
+            Gain::Gate => current.gate_level = voice.gate_level,
+            Gain::Compress => current.compress_level = voice.compress_level,
+            Gain::Pitch => current.pitch = voice.pitch,
+            Gain::Echo => current.echo_level = voice.echo_level,
+            Gain::EchoDuration => current.echo_duration = voice.echo_duration,
+            Gain::Clip(id) => {
+                if let Some(pad) = self.pads.iter().find(|pad| pad.id == id) {
+                    self.settings.clip_volumes.remove(&pad.identity());
+                }
+            }
+        }
+        self.apply_levels();
+        self.save();
+        cx.notify();
     }
 
     fn toggle_effect(&mut self, flip: fn(&mut crate::routing::Voice), cx: &mut Context<Self>) {
@@ -1163,7 +1298,7 @@ impl Studio {
                 self.tab = Tab::Board;
                 self.market.preview = None;
                 if let Some(index) = self.pads.iter().position(|p| p.file.as_ref() == Some(&path)) {
-                    self.scroll.scroll_to_item(index / 3);
+                    self.scroll.scroll_to_item(index / if self.settings.board_tiles { self.columns } else { 1 });
                 }
                 cx.notify();
                 return;
@@ -1413,6 +1548,13 @@ impl Studio {
         cx.notify();
     }
 
+    fn set_light(&mut self, light: bool, cx: &mut Context<Self>) {
+        set_light(light);
+        self.settings.light = light;
+        self.save();
+        cx.notify();
+    }
+
     fn set_playback(&mut self, playback: Playback, cx: &mut Context<Self>) {
         self.settings.playback = playback;
         self.save();
@@ -1579,6 +1721,13 @@ impl Studio {
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
+        if self.popup.is_some() {
+            if key == "escape" && !event.is_held {
+                self.popup = None;
+                cx.notify();
+            }
+            return;
+        }
         if let Some(panel) = self.panel {
             if self.menu.is_some() {
                 if key == "escape" && !event.is_held {

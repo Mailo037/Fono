@@ -1,22 +1,170 @@
 {
   "Name": "Fono",
-  "Version": "0.2.4",
+  "Version": "0.3.0",
   "Author": "Fono",
   "Description": "Fono-Mix, Mikrofon und Soundboard vom Stream Deck steuern.",
   "Icon": "images/fono",
   "CodePath": "index.js",
-  "Nodejs": { "Version": "20" },
+  "Nodejs": {
+    "Version": "20"
+  },
   "SDKVersion": 2,
   "Category": "Fono",
   "CategoryIcon": "images/fono",
   "UUID": "com.fono.streamdeck",
-  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
-  "Software": { "MinimumVersion": "6.0" },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
   "Actions": [
-    { "Name": "Mix umschalten", "UUID": "com.fono.streamdeck.mix", "Icon": "images/mix", "Tooltip": "Fono-Mix starten oder stoppen", "States": [{ "Image": "images/mix" }] },
-    { "Name": "Mikrofon stummschalten", "UUID": "com.fono.streamdeck.mute", "Icon": "images/mute", "Tooltip": "Fono-Mikrofon stummschalten", "States": [{ "Image": "images/mute" }] },
-    { "Name": "Monitor umschalten", "UUID": "com.fono.streamdeck.monitor", "Icon": "images/monitor", "Tooltip": "Fono-Monitor umschalten", "States": [{ "Image": "images/monitor" }] },
-    { "Name": "Clips stoppen", "UUID": "com.fono.streamdeck.stop", "Icon": "images/stop", "Tooltip": "Alle Fono-Clips stoppen", "States": [{ "Image": "images/stop" }] },
-    { "Name": "Clip abspielen", "UUID": "com.fono.streamdeck.clip", "Icon": "images/clip", "Tooltip": "Einen Fono-Clip abspielen", "PropertyInspectorPath": "pi.html", "States": [{ "Image": "images/clip" }] }
+    {
+      "Name": "Mix umschalten",
+      "UUID": "com.fono.streamdeck.mix",
+      "Icon": "images/mix",
+      "Tooltip": "Fono-Mix umschalten",
+      "States": [
+        {
+          "Image": "images/key-mix",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Mix starten",
+      "UUID": "com.fono.streamdeck.mix_on",
+      "Icon": "images/mix_on",
+      "Tooltip": "Fono-Mix starten",
+      "States": [
+        {
+          "Image": "images/key-mix_on",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Mix stoppen",
+      "UUID": "com.fono.streamdeck.mix_off",
+      "Icon": "images/mix_off",
+      "Tooltip": "Fono-Mix stoppen",
+      "States": [
+        {
+          "Image": "images/key-mix_off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Mikrofon umschalten",
+      "UUID": "com.fono.streamdeck.mute",
+      "Icon": "images/mute",
+      "Tooltip": "Fono-Mikrofon umschalten",
+      "States": [
+        {
+          "Image": "images/key-mute",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Mikrofon an",
+      "UUID": "com.fono.streamdeck.mute_off",
+      "Icon": "images/mute_off",
+      "Tooltip": "Fono-Mikrofon einschalten",
+      "States": [
+        {
+          "Image": "images/key-mute_off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Mikrofon stumm",
+      "UUID": "com.fono.streamdeck.mute_on",
+      "Icon": "images/mute_on",
+      "Tooltip": "Fono-Mikrofon stummschalten",
+      "States": [
+        {
+          "Image": "images/key-mute_on",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Selber hören an",
+      "UUID": "com.fono.streamdeck.monitor_on",
+      "Icon": "images/monitor_on",
+      "Tooltip": "Fono-Monitor einschalten",
+      "States": [
+        {
+          "Image": "images/key-monitor_on",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Selber hören aus",
+      "UUID": "com.fono.streamdeck.monitor_off",
+      "Icon": "images/monitor_off",
+      "Tooltip": "Fono-Monitor ausschalten",
+      "States": [
+        {
+          "Image": "images/key-monitor_off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Selber hören umschalten",
+      "UUID": "com.fono.streamdeck.monitor",
+      "Icon": "images/monitor",
+      "Tooltip": "Fono-Monitor umschalten",
+      "States": [
+        {
+          "Image": "images/key-monitor",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Clips stoppen",
+      "UUID": "com.fono.streamdeck.stop",
+      "Icon": "images/stop",
+      "Tooltip": "Alle Fono-Clips stoppen",
+      "States": [
+        {
+          "Image": "images/key-stop",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
+      "Name": "Clip abspielen",
+      "UUID": "com.fono.streamdeck.clip",
+      "Icon": "images/clip",
+      "Tooltip": "Einen Fono-Clip abspielen",
+      "PropertyInspectorPath": "pi.html",
+      "States": [
+        {
+          "Image": "images/key-clip",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    }
   ]
 }

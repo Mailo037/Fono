@@ -1,6 +1,6 @@
 # Icons
 
-The custom SVGs in `src/icons.rs` use a 24 × 24 grid, a stroke width of 1.85 and round ends and corners. Play and stop are filled shapes. On switches, the mint-coloured right position marks the active state. The five-bar logo has a stroke width of 2.9. The same motif is in `assets/fono.ico` in sizes from 16 to 256 pixels.
+The custom SVGs in `src/icons.rs` use a 24 × 24 grid, a stroke width of 1.85 and round ends and corners. Play and stop are filled shapes. On switches, the accent-coloured right position marks the active state. Sun and moon switch the light and dark look. The app icon (light rounded tile with dark five-bar waveform) lives in `assets/fono.png` (512 × 512) and `assets/fono.ico` (16 to 256 pixels) and is embedded directly in the title bar, Welcome and About dialogs via `app_icon`.
 
 Market (bag), search, link, download, keyboard, minus in a square, trash can and arrow follow the same rules.
 

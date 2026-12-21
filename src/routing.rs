@@ -155,6 +155,8 @@ pub struct Settings {
     pub voice: Voice,
     /// None follows the Windows language.
     pub english: Option<bool>,
+    /// Light theme instead of the default dark one.
+    pub light: bool,
 }
 
 /// What a soundboard click does when another clip is already playing.
@@ -261,6 +263,7 @@ impl Default for Settings {
             downloads: Default::default(),
             voice: Voice::default(),
             english: None,
+            light: false,
         }
     }
 }

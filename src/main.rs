@@ -32,6 +32,9 @@ fn main() {
             }
         })
         .detach();
+        cx.text_system()
+            .add_fonts(FONTS.iter().map(|font| std::borrow::Cow::Borrowed(*font)).collect())
+            .ok();
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         cx.open_window(
             WindowOptions {

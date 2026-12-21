@@ -1,77 +1,55 @@
 const WebSocket = require('ws');
-
-const PORT = 47832;
-const actions = new Map();
-let socket;
-
+const base = 'http://127.0.0.1:47832';
+const prefix = 'com.fono.streamdeck.';
 const commands = {
-  'com.fono.streamdeck.mix': 'toggle_mix',
-  'com.fono.streamdeck.mute': 'toggle_mute',
-  'com.fono.streamdeck.monitor': 'toggle_monitor',
-  'com.fono.streamdeck.stop': 'stop_clips',
-  'com.fono.streamdeck.clip': 'play_clip',
+  mix: {command:'toggle_mix'}, mix_on: {command:'set_mix', on:true}, mix_off: {command:'set_mix', on:false},
+  mute: {command:'toggle_mute'}, mute_on: {command:'set_mute', on:true}, mute_off: {command:'set_mute', on:false},
+  monitor: {command:'toggle_monitor'}, monitor_on: {command:'set_monitor', on:true}, monitor_off: {command:'set_monitor', on:false},
+  stop: {command:'stop_clips'}
 };
-
-function sendCommand(action) {
-  const command = action.command;
-  const settings = action.settings;
-  const body = command === 'play_clip'
-    ? { command, id: Number(settings.clipId || 1) }
-    : { command };
-  fetch(`http://127.0.0.1:${PORT}/command`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }).catch(() => {});
-}
-
-function title(action) {
-  if (action.command === 'play_clip') return `Clip ${action.settings.clipId || 1}`;
-  return ({ toggle_mix: 'Mix', toggle_mute: 'Mute', toggle_monitor: 'Monitor', stop_clips: 'Stop' })[action.command] || 'Fono';
-}
-
-function connectElgatoStreamDeckSocket(port, uuid, event, info, formData) {
-  socket = new WebSocket(`ws://127.0.0.1:${port}`);
-  socket.on('open', () => socket.send(JSON.stringify({ event: 'registerPlugin', uuid })));
-  socket.on('message', raw => {
-    const message = JSON.parse(raw);
-    const action = actions.get(message.context);
-    if (message.event === 'willAppear') {
-      const current = { settings: message.payload.settings || {}, uuid: message.action, command: commands[message.action] || 'toggle_mix' };
-      actions.set(message.context, current);
-      setTitle(message.context, current);
-    } else if (message.event === 'keyDown' && action) {
-      sendCommand(action);
-    } else if (message.event === 'didReceiveSettings' && action) {
-      action.settings = message.payload.settings || {};
-      setTitle(message.context, action);
-    } else if (message.event === 'sendToPlugin' && action) {
-      action.settings = message.payload || {};
-      setTitle(message.context, action);
-    } else if (message.event === 'willDisappear') {
-      actions.delete(message.context);
-    }
-  });
-}
-
-function setTitle(context, action) {
-  socket?.send(JSON.stringify({ event: 'setTitle', context, payload: { title: title(action), target: 0 }}));
-}
-
-global.connectElgatoStreamDeckSocket = connectElgatoStreamDeckSocket;
-
-// Stream Deck starts Node with the connection parameters on the command line.
-// Calling the legacy SDK entry point keeps this plugin compatible with SDK 2.
 const args = process.argv;
-const argument = name => {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : undefined;
+const arg = name => args[args.indexOf(name) + 1];
+const ws = new WebSocket('ws://127.0.0.1:' + arg('-port'));
+const send = data => {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
 };
-if (argument('-port')) {
-  connectElgatoStreamDeckSocket(
-    argument('-port'),
-    argument('-pluginUUID'),
-    argument('-registerEvent'),
-    argument('-info'),
-  );
+ws.on('open', () => send({event:arg('-registerEvent'), uuid:arg('-pluginUUID')}));
+
+async function list() {
+  const response = await fetch(base + '/clips', {signal:AbortSignal.timeout(3000)});
+  if (!response.ok) throw Error('Fono unavailable');
+  return response.json();
 }
+
+async function handle({context, action, event, payload}) {
+  if (!action?.startsWith(prefix)) return;
+  const type = action.slice(prefix.length);
+  const settings = payload?.settings || {};
+  if (event === 'sendToPlugin' && type === 'clip') {
+    const clips = await list().catch(() => null);
+    send({event:'sendToPropertyInspector', action, context, payload:{clips}});
+  }
+  if (type === 'clip' && ['willAppear','didReceiveSettings'].includes(event)) {
+    const name = settings.clipName || 'Clip';
+    const title = Array.from(name).length > 10 ? Array.from(name).slice(0,9).join('') + '…' : name;
+    send({event:'setTitle', context, payload:{title,target:0}});
+  }
+  if (event !== 'keyDown') return;
+  let body = commands[type];
+  if (type === 'clip') {
+    const clips = await list();
+    const clip = clips.find(c => settings.clipKey ? c.key === settings.clipKey : c.id === Number(settings.clipId));
+    if (!clip) throw Error('Select a clip');
+    body = {command:'play_key', key:clip.key};
+  }
+  if (!body) return;
+  const response = await fetch(base + '/command', {
+    method:'POST', headers:{'content-type':'application/json'},
+    body:JSON.stringify(body), signal:AbortSignal.timeout(3000)
+  });
+  if (!response.ok) throw Error('Command rejected');
+}
+ws.on('message', raw => {
+  const message = JSON.parse(raw);
+  handle(message).catch(() => send({event:'showAlert', context:message.context}));
+});

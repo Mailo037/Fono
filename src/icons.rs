@@ -1,4 +1,18 @@
-use gpui::{prelude::*, px, rgb, svg};
+use gpui::{Image, ImageFormat, Img, img, prelude::*, px, rgb, svg};
+use std::sync::{Arc, OnceLock};
+
+pub fn app_icon(side: f32) -> Img {
+    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
+    let image = ICON
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../assets/fono.png").to_vec(),
+            ))
+        })
+        .clone();
+    img(image).size(px(side)).flex_none()
+}
 
 macro_rules! glyphs {
     ($($name:ident = $body:literal),+ $(,)?) => {
@@ -18,6 +32,8 @@ macro_rules! glyphs {
 
 glyphs! {
     Mark = r#"<path stroke-width="2.9" d="M3 11v3m4.5-7v11M12 3v18m4.5-14v10M21 10v3"/>"#,
+    Sun = r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>"#,
+    Moon = r#"<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>"#,
     Help = r#"<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 12.7 12 14m0 3h.01"/>"#,
     Info = r#"<circle cx="12" cy="12" r="9"/><path d="M12 7h.01M11 11h1v6m-1 0h2"/>"#,
     Min = r#"<path d="M5 12h14"/>"#,
@@ -44,15 +60,11 @@ glyphs! {
     List = r#"<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>"#,
     Board = r#"<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>"#,
     Voice = r#"<path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4"/>"#,
-    Sparkle = r#"<path d="M11 3l1.9 4.9L18 10l-5.1 2.1L11 17l-1.9-4.9L4 10l5.1-2.1z"/><path d="M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"/>"#,
     Natural = r#"<path d="M5 19C3.5 9 10 4 20 4c0 10-5 16.5-15 15zM5 19l8-8"/>"#,
     Deep = r#"<path d="M3 12c3-10 6-10 9 0s6 10 9 0"/>"#,
     High = r#"<path d="M3 12c1.5-10 3-10 4.5 0s3 10 4.5 0 3-10 4.5 0 3 10 4.5 0"/>"#,
     Robot = r#"<rect x="5" y="8" width="14" height="12" rx="3"/><path d="M12 8V4M9.5 13v2M14.5 13v2M2 13v3M22 13v3"/>"#,
-    Gate = r#"<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>"#,
     Sliders = r#"<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>"#,
-    Filter = r#"<path d="M3 19c5 0 5-13 10-13h8"/><path d="M3 4v16h18" stroke-opacity=".45"/>"#,
-    Compress = r#"<path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16"/>"#,
     Market = r#"<path d="M5.2 8h13.6a1 1 0 0 1 1 1.1l-1 10a1 1 0 0 1-1 .9H6.2a1 1 0 0 1-1-.9l-1-10a1 1 0 0 1 1-1.1z"/><path d="M9 8V7a3 3 0 0 1 6 0v1"/>"#,
     Search = r#"<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>"#,
     Link = r#"<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>"#,
