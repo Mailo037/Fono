@@ -11,4 +11,5 @@
 | **Live · Direct**, but Discord only hears the voice | Compare the input devices, turn on Windows audio enhancements and turn off **Bypass System Audio Input Processing** in Discord. Raw mode and exclusive access can bypass effects. |
 | Clips cut out | Turn off noise suppression and automatic gain control in Discord as a test. |
 | Cable is missing | Enable both ends of the cable and refresh the device list. Only complete, unambiguous pairs appear. |
+| **Waiting for device** | Reconnect the same device. The mix continues by itself. Or choose another device, or click **Stop mix**. |
 | Monitor is delayed | Try wired or USB headphones to compare. |

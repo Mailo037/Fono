@@ -34,6 +34,11 @@ pub enum Command {
     List {
         reply: std::sync::mpsc::Sender<String>,
     },
+    /// Mix, microphone, monitoring and playing clips, for live keys.
+    #[serde(skip)]
+    State {
+        reply: std::sync::mpsc::Sender<String>,
+    },
 }
 
 pub fn start(sender: Sender<Command>) {
@@ -109,9 +114,14 @@ fn handle(mut stream: TcpStream, sender: Sender<Command>) {
         respond(&mut stream, 403, "local clients only");
         return;
     }
-    if method == Some("GET") && path == Some("/clips") {
+    if method == Some("GET") && matches!(path, Some("/clips" | "/state")) {
         let (reply, result) = std::sync::mpsc::channel();
-        if sender.try_send(Command::List { reply }).is_ok()
+        let query = if path == Some("/state") {
+            Command::State { reply }
+        } else {
+            Command::List { reply }
+        };
+        if sender.try_send(query).is_ok()
             && let Ok(json) = result.recv_timeout(std::time::Duration::from_secs(2))
         {
             respond_json(&mut stream, &json);

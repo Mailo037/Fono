@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct Endpoint {
@@ -268,21 +268,55 @@ impl Default for Settings {
     }
 }
 
-impl Settings {
-    fn path() -> Result<PathBuf> {
-        Ok(crate::data::folder()?.join("fono.json"))
-    }
+const PROFILE: &str = "fono.json";
+const BACKUP: &str = "fono.backup.json";
 
+/// Where the loaded settings come from.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Origin {
+    /// The profile, or a first launch.
+    #[default]
+    Profile,
+    /// The profile was damaged. These are the last saved settings.
+    Backup,
+    /// The profile and its backup were damaged.
+    Reset,
+}
+
+impl Settings {
     fn first_run() -> Self {
         Self { first_run: true, show_guide: true, ..Self::default() }
     }
 
-    pub fn load() -> Result<Self> {
-        let path = Self::path()?;
+    pub fn load() -> Result<(Self, Origin)> {
+        Self::load_from(&crate::data::folder()?)
+    }
+
+    fn load_from(dir: &Path) -> Result<(Self, Origin)> {
+        let path = dir.join(PROFILE);
         if !path.try_exists()? {
-            return Ok(Self::first_run());
+            return Ok((Self::first_run(), Origin::Profile));
         }
-        let mut s: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        // A file that cannot be read may only be locked. Leave it alone.
+        let data = std::fs::read(&path)?;
+        if let Ok(settings) = Self::parse(&data) {
+            return Ok((settings, Origin::Profile));
+        }
+        // Keep the damaged file. The next save writes a new one.
+        let damaged = (1..)
+            .map(|n| dir.join(format!("fono.damaged-{n}.json")))
+            .find(|path| !path.exists())
+            .context("fono.damaged")?;
+        std::fs::copy(&path, damaged)?;
+        let backup = std::fs::read(dir.join(BACKUP)).ok().and_then(|data| Self::parse(&data).ok());
+        let origin = if backup.is_some() { Origin::Backup } else { Origin::Reset };
+        let settings = backup.unwrap_or_default();
+        settings.save_to(dir)?;
+        Ok((settings, origin))
+    }
+
+    fn parse(data: &[u8]) -> Result<Self> {
+        let mut s: Self = serde_json::from_slice(data)?;
         s.mic_gain = s.mic_gain.min(crate::bus::MAX_GAIN);
         s.monitor_gain = s.monitor_gain.min(100);
         s.clip_gain = s.clip_gain.min(100);
@@ -297,12 +331,47 @@ impl Settings {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path()?;
-        std::fs::create_dir_all(crate::data::folder()?)?;
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(temp, path)?;
+        self.save_to(&crate::data::folder()?)
+    }
+
+    /// Writes the profile, then the backup, so one of them is always complete.
+    fn save_to(&self, dir: &Path) -> Result<()> {
+        use std::io::Write;
+        std::fs::create_dir_all(dir)?;
+        let data = serde_json::to_vec_pretty(self)?;
+        for name in [PROFILE, BACKUP] {
+            let temp = dir.join(format!("{name}.tmp"));
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(&data)?;
+            // Without this, a power cut can leave an empty file under the final name.
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(temp, dir.join(name))?;
+        }
         Ok(())
+    }
+}
+
+/// The mix or Monitor, stopped because a device is missing.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Dropout {
+    pub mix: bool,
+    pub monitor: bool,
+}
+
+impl Dropout {
+    pub fn any(self) -> bool {
+        self.mix || self.monitor
+    }
+
+    /// The part whose chosen devices are all there. Never another device.
+    pub fn ready(self, devices: &Devices, settings: &Settings) -> Self {
+        Self {
+            mix: self.mix && devices.validate(settings).is_ok(),
+            monitor: self.monitor
+                && devices.mics.iter().any(|d| d.id == settings.mic)
+                && devices.phones.iter().any(|d| d.id == settings.phones),
+        }
     }
 }
 
@@ -517,6 +586,68 @@ mod tests {
         }
         assert!(Settings::first_run().show_guide);
         assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_guide);
+    }
+
+    #[test]
+    fn dropout_waits_for_exactly_the_chosen_devices() {
+        let cable = [
+            endpoint("Line 1 (Virtual Audio Cable)", true),
+            endpoint("Line 1 (Virtual Audio Cable)", false),
+        ];
+        let mut d = Devices {
+            mics: vec![endpoint("Mic", true)],
+            phones: vec![endpoint("USB", false)],
+            routes: WindowsCables.discover(&cable),
+        };
+        let mut s = Settings::default();
+        d.suggest(&mut s);
+        let both = Dropout { mix: true, monitor: true };
+        assert_eq!(both.ready(&d, &s), both);
+        let mix = Dropout { mix: true, monitor: false };
+        assert_eq!(mix.ready(&d, &s), mix);
+
+        // Other headphones do not replace the missing ones.
+        d.phones = vec![endpoint("Speakers", false)];
+        assert_eq!(both.ready(&d, &s), mix);
+        // Without the cable only Monitor can continue.
+        d.phones = vec![endpoint("USB", false)];
+        d.routes.clear();
+        assert_eq!(both.ready(&d, &s), Dropout { mix: false, monitor: true });
+        // Nothing works without the microphone.
+        d.routes = WindowsCables.discover(&cable);
+        d.mics = vec![endpoint("Webcam", true)];
+        assert!(!both.ready(&d, &s).any());
+    }
+
+    #[test]
+    fn damaged_profile_falls_back_to_the_backup_and_is_kept() {
+        let dir = std::env::current_dir().unwrap().join("target")
+            .join(format!("profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let load = || Settings::load_from(&dir).unwrap();
+        let (first, origin) = load();
+        assert!(first.first_run && origin == Origin::Profile);
+
+        let saved = Settings { clip_gain: 42, files: vec!["a.wav".into()], ..Default::default() };
+        saved.save_to(&dir).unwrap();
+        assert_eq!((load().0.clip_gain, load().1), (42, Origin::Profile));
+
+        // A power cut can leave zeros behind.
+        std::fs::write(dir.join(PROFILE), [0; 64]).unwrap();
+        let (settings, origin) = load();
+        assert_eq!((settings.clip_gain, origin), (42, Origin::Backup));
+        assert_eq!(settings.files, saved.files);
+        assert_eq!(std::fs::read(dir.join("fono.damaged-1.json")).unwrap(), [0; 64]);
+        assert_eq!(load().1, Origin::Profile);
+
+        for name in [PROFILE, BACKUP] {
+            std::fs::write(dir.join(name), "{").unwrap();
+        }
+        let (settings, origin) = load();
+        assert!(origin == Origin::Reset && !settings.first_run && settings.files.is_empty());
+        assert_eq!(std::fs::read(dir.join("fono.damaged-2.json")).unwrap(), b"{");
+        assert_eq!(load().1, Origin::Profile);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

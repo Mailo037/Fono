@@ -545,8 +545,8 @@ impl Studio {
                 t("Mithören", "Monitor"),
                 self.device(Choice::Phones, phones.map(|d| d.short()).unwrap_or(t("Auswählen", "Choose")), cx),
                 Gain::Monitor,
-                foot("monitor", Glyph::Headphones, self.monitor).on_click(cx.listener(|s, _, _, cx| {
-                    s.set_monitor(!s.monitor, cx);
+                foot("monitor", Glyph::Headphones, self.monitor || self.waiting.monitor).on_click(cx.listener(|s, _, _, cx| {
+                    s.set_monitor(!s.monitor && !s.waiting.monitor, cx);
                     cx.notify();
                 })),
                 cx,
@@ -561,6 +561,7 @@ impl Studio {
         let route = self.devices.route(&self.settings);
         let live = self.live();
         let setup = self.settings.direct && self.setup_needed && !live;
+        let waiting_mix = self.waiting.mix;
         let status = match &self.engine {
             Some(engine) if engine.connecting() => t("Prüfe Mikrofon …", "Checking microphone …"),
             Some(engine) if engine.is_live() => {
@@ -572,6 +573,7 @@ impl Studio {
                     "Live"
                 }
             }
+            _ if waiting_mix => t("Warte auf Gerät", "Waiting for device"),
             Some(engine) if engine.previewing_clip() => t("Vorhören", "Preview"),
             Some(_) => t("Nur Kopfhörer", "Headphones only"),
             None => t("Aus", "Off"),
@@ -591,14 +593,14 @@ impl Studio {
             .hover(|b| b.bg(rgb(pal().accent_hover)))
             .active(|b| b.opacity(0.75))
             .text_size(px(LABEL))
-            .child(icon(if live { Glyph::Stop } else { Glyph::Power }, TITLE, pal().ink))
+            .child(icon(if live || waiting_mix { Glyph::Stop } else { Glyph::Power }, TITLE, pal().ink))
             .child(if setup {
                 if self.setting_up {
                     t("Warte …", "Wait …")
                 } else {
                     t("Einrichten", "Set up")
                 }
-            } else if live {
+            } else if live || waiting_mix {
                 t("Mix stoppen", "Stop mix")
             } else {
                 t("Mix starten", "Start mix")
@@ -608,7 +610,7 @@ impl Studio {
                     s.setup_direct(cx);
                     return;
                 }
-                s.set_mix(!s.live(), cx);
+                s.set_mix(!s.live() && !s.waiting.mix, cx);
                 cx.notify();
             }));
         col()
@@ -938,13 +940,13 @@ impl Studio {
                         items.push(self.entry("pop-device", Glyph::Headphones, t("Kopfhörer wählen", "Choose headphones"), false,
                             choose(Choice::Phones), cx).into_any_element());
                         items.push(self.entry("pop-monitor", Glyph::Headphones,
-                            if self.monitor { t("Mithören aus", "Turn off monitor") } else { t("Mithören an", "Turn on monitor") }, false,
-                            |s, cx| s.set_monitor(!s.monitor, cx), cx).into_any_element());
+                            if self.monitor || self.waiting.monitor { t("Mithören aus", "Turn off monitor") } else { t("Mithören an", "Turn on monitor") }, false,
+                            |s, cx| s.set_monitor(!s.monitor && !s.waiting.monitor, cx), cx).into_any_element());
                         items.push(self.entry("pop-reset", Glyph::Reload, t("Pegel zurücksetzen", "Reset level"), false,
                             |s, cx| s.reset_level(Gain::Monitor, cx), cx).into_any_element());
                     }
                     Strip::Output => {
-                        let live = self.live();
+                        let live = self.live() || self.waiting.mix;
                         items.push(self.entry("pop-route", Glyph::Cable, t("Weg zu Discord wählen", "Choose route to Discord"), false,
                             choose(Choice::Cable), cx).into_any_element());
                         items.push(self.entry("pop-mix", if live { Glyph::Stop } else { Glyph::Power },
@@ -953,7 +955,7 @@ impl Studio {
                                 if s.settings.direct && s.setup_needed && !s.live() {
                                     s.setup_direct(cx);
                                 } else {
-                                    s.set_mix(!s.live(), cx);
+                                    s.set_mix(!s.live() && !s.waiting.mix, cx);
                                 }
                             }, cx).into_any_element());
                     }
