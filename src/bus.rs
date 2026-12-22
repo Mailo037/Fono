@@ -19,8 +19,8 @@ const SAMPLES: usize = 16384;
 pub const SIZE: usize = size_of::<Page>();
 /// Written by the effect on every acknowledgement. Version 2 adds voice
 /// effects, version 3 raises the microphone gain limit, version 4 adds pitch
-/// and echo effects.
-pub const EFFECT_VERSION: u32 = 4;
+/// and echo effects, version 5 adds tone, distortion, radio and metal.
+pub const EFFECT_VERSION: u32 = 5;
 /// Highest microphone gain in percent. The effect's limiter catches peaks.
 pub const MAX_GAIN: u32 = 500;
 #[repr(C, align(64))]
@@ -141,7 +141,7 @@ impl Writer {
         // Keep older installed DLLs (< v4) from reading pitch/echo upper bytes
         // as maxed-out denoise/gate/compress levels before the user updates.
         let ver = page.version.load(Relaxed);
-        let voice = if ver != 0 && ver < EFFECT_VERSION {
+        let voice = if ver != 0 && ver < 4 {
             [voice[0] & 0x0f, voice[1] & 0xff, voice[2] & 0xff, voice[3] & 0xff]
         } else {
             voice
@@ -281,6 +281,12 @@ mod tests {
             }
         }
         assert!(p.connected());
+        // Version 4 knows pitch and echo and skips the rest by itself.
+        for (version, words) in [(3, [15, 0x44, 0x44, 0x44]), (4, [0xffff, 0x11223344, 0x11223344, 0x11223344])] {
+            p.version.store(version, Relaxed);
+            writer.publish(100, [0xffff, 0x11223344, 0x11223344, 0x11223344]);
+            assert_eq!(p.voice(), words);
+        }
         p.tick.store(now().wrapping_sub(501), Release);
         assert!(!reader.begin(p, 1, 48000., 480));
         drop(writer);

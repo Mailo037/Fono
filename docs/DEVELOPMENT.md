@@ -1,6 +1,6 @@
 # Develop Fono
 
-You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SDK and, for the installer, Inno Setup 6. The local Rust toolchain is in `target/rustup`. Close Fono before starting the preview. The preview uses the same profile as the installed app.
+You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SDK and, for the installer, Inno Setup 6. The local Rust toolchain is in `target/rustup`. Close Fono before starting the preview: right-click its icon in the notification area and choose **Quit**, because **X** only hides the window. The preview uses the same profile as the installed app.
 
 ```powershell
 .\build.ps1 -Test

@@ -2,7 +2,7 @@
 
 [Product](README.md) · [Usage](docs/USAGE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Updates](docs/UPDATES.md)
 
-On first launch, Fono opens a short assistant. Choose your headphones and microphone, play the **Ping**, then test your voice. In the third step you choose how your mix reaches Discord. **Skip** takes you straight to the soundboard. **?** opens the guide again later.
+On first launch, Fono opens a step-by-step setup. Choose your headphones and play the **Ping**, choose your microphone and test your voice, then choose how your mix reaches Discord. **Continue** or **Enter** moves on, **Skip setup** takes you straight to the soundboard. **? → Start** runs it again later.
 
 ## 1. Install and test locally
 
@@ -15,6 +15,8 @@ For local playback you are done. For voice chat you need one of the two routes b
 
 On the very first launch Fono picks the route itself. If VB-CABLE or Virtual Audio Cable is already installed, Fono uses the cable and turns on **Discord auto**. Otherwise it uses **Same as mic**. You can switch at any time in the **Discord** row. Fono does not change existing settings here.
 
+Click the device in the **Discord** part to open **Settings → Mix output**. It lists every physical microphone under **Straight into the mic**, which is the **Same as mic** route, then your cables and **Other outputs**. Other outputs only play the mix, for example on speakers or into a program such as Voicemod. Discord cannot choose them as an input. The headphones you use in Fono cannot be chosen, because that would cause feedback.
+
 | Route | Good for you if |
 | --- | --- |
 | **Same as mic** (2A) | you want to keep your normal microphone in Discord. Needs Equalizer APO. |
@@ -24,7 +26,7 @@ On the very first launch Fono picks the route itself. If VB-CABLE or Virtual Aud
 
 **Before installing** – The official unsigned installer of [Equalizer APO 1.4.2](https://sourceforge.net/projects/equalizerapo/files/1.4.2/) turns off the protection of the Windows audio process (Protected AudioDG) system-wide. This can affect protected media. The change stays after you close Fono. Uninstalling Equalizer APO the normal way removes the setting. Back up any existing filters. Fono does not overwrite anyone else's main configuration.
 
-1. Install Equalizer APO separately. In Fono, choose your physical microphone at the top and **Discord → Same as mic**. Both rows then show the same device name.
+1. Install Equalizer APO separately. In Fono, choose your physical microphone at the top and under **Settings → Mix output** the same microphone under **Straight into the mic**. Both rows then show the same device name.
 2. If **Set up** appears, click it and confirm the Windows prompt for Fono Direct. The app itself runs with normal user rights.
 3. If the **Device Selector** appears, tick only the physical microphones you want under **Capture devices**. Leave playback devices and virtual cables unticked. Confirm with **OK**, wait for the device test and close the dialogs. Sound may drop out briefly.
 4. Click **Start mix** if needed. **Live · Direct** means the microphone effect is responding. In Discord, choose the same physical microphone under **Voice & Video → Input Device**. Turn off **Bypass System Audio Input Processing**.
@@ -57,4 +59,4 @@ Close both apps. After installing and before the first launch, run `.\installer\
 
 ## Uninstall
 
-Remove Fono under **Windows → Apps → Installed apps**. Settings and downloaded clips in `%LOCALAPPDATA%\Fono` are kept. Fono Direct and Equalizer APO are managed separately. To turn off only the autostart, remove the `Fono.lnk` shortcut from `shell:startup`.
+Remove Fono under **Windows → Apps → Installed apps**. Settings and downloaded clips in `%LOCALAPPDATA%\Fono` are kept. Fono Direct and Equalizer APO are managed separately. To turn off only the autostart, use **Settings → General → Start when I sign in**.

@@ -1,13 +1,18 @@
 use crate::{
+    autostart,
+    checks::{self, Effect, Report},
+    avatar::Icon,
     clips::{self, Clip},
     control::Command as ControlCommand,
+    edit::{self, Caret},
     engine::{Engine, Preview},
     hotkeys::{Hotkeys, Shortcut},
-    icons::{Glyph, app_icon, icon},
+    icons::{Glyph, SYMBOLS, app_icon, icon},
     lang::t,
     market::{self, Sound, Source},
-    routing::{Devices, Dropout, Origin, Playback, Settings, WindowsCables},
+    routing::{Devices, Dropout, Group, Origin, Playback, Route, Settings, WindowsCables},
     theme::*,
+    tray::{self, Tray},
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -20,14 +25,45 @@ use std::{
 
 mod view;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Choice {
+/// A page of the settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Page {
     Mic,
     Phones,
-    Cable,
+    Mix,
+    Sounds,
+    Profiles,
+    Look,
+    General,
+    Help,
+    About,
 }
 
-#[derive(Clone, Copy)]
+impl Page {
+    fn title(self) -> (Glyph, &'static str) {
+        match self {
+            Self::Mic => (Glyph::Mic, t("Mikrofon", "Microphone")),
+            Self::Phones => (Glyph::Headphones, t("Kopfhörer", "Headphones")),
+            Self::Mix => (Glyph::Cable, t("Mix-Ausgang", "Mix output")),
+            Self::Sounds => (Glyph::Board, "Soundboard"),
+            Self::Profiles => (Glyph::Profile, t("Profile", "Profiles")),
+            Self::Look => (Glyph::Palette, t("Farben", "Colours")),
+            Self::General => (Glyph::Sliders, t("Allgemein", "General")),
+            Self::Help => (Glyph::Help, t("Hilfe", "Help")),
+            Self::About => (Glyph::Info, t("Über Fono", "About Fono")),
+        }
+    }
+}
+
+/// Where the mix goes.
+#[derive(Clone)]
+enum Way {
+    /// Straight into a microphone: the given one or the one already chosen.
+    Direct(Option<String>),
+    Route(Route),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Gain {
     Mic,
     Monitor,
@@ -39,11 +75,89 @@ enum Gain {
     Echo,
     Clip(usize),
     EchoDuration,
+    Bass,
+    Mid,
+    Treble,
+    Distortion,
+    Radio,
+    Metal,
+    /// Accent colour of the window.
+    Hue,
+}
+
+impl Gain {
+    /// Where a typed number belongs between 0 and 1. Units are optional.
+    fn read(self, text: &str) -> Option<f32> {
+        use crate::voice::{GATE_FLOOR, GATE_RANGE, PITCH_MAX, TONE_RANGE};
+        let number: String = text.trim().replace(',', ".").chars()
+            .take_while(|c| c.is_ascii_digit() || "+-.".contains(*c)).collect();
+        let value: f32 = number.parse().ok()?;
+        let both = |range: i32| (value + range as f32) / (2 * range) as f32;
+        Some(match self {
+            Self::Pitch => both(PITCH_MAX),
+            Self::Bass | Self::Mid | Self::Treble => both(TONE_RANGE),
+            Self::Gate => (value - GATE_FLOOR as f32) / GATE_RANGE as f32,
+            Self::Mic => value / crate::bus::MAX_GAIN as f32,
+            Self::Hue => value / 359.,
+            _ => value / 100.,
+        }.clamp(0., 1.))
+    }
+
+    /// Levels that go down as well as up, with their range on both sides.
+    fn signed(self, voice: &mut crate::routing::Voice) -> Option<(&mut i32, i32)> {
+        use crate::voice::{PITCH_MAX, TONE_RANGE};
+        Some(match self {
+            Self::Pitch => (&mut voice.pitch, PITCH_MAX),
+            Self::Bass => (&mut voice.bass, TONE_RANGE),
+            Self::Mid => (&mut voice.mid, TONE_RANGE),
+            Self::Treble => (&mut voice.treble, TONE_RANGE),
+            _ => return None,
+        })
+    }
+}
+
+/// A ready-made voice. It sets the sound and leaves the reverb alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Preset {
+    Natural,
+    Deep,
+    High,
+    Robot,
+    Radio,
+    Monster,
+}
+
+impl Preset {
+    fn apply(self, v: &mut crate::routing::Voice) {
+        (v.pitch, v.bass, v.mid, v.treble) = (0, 0, 0, 0);
+        (v.distortion, v.radio, v.metal) = (false, false, false);
+        let clean = matches!(self, Self::Deep | Self::High);
+        (v.denoise, v.gate) = (clean, clean);
+        v.compress = self != Self::Natural;
+        match self {
+            Self::Natural => v.echo = false,
+            Self::Deep => v.pitch = -5,
+            Self::High => v.pitch = 5,
+            Self::Robot => {
+                v.pitch = 7;
+                (v.metal, v.metal_level) = (true, 40);
+            }
+            Self::Radio => {
+                (v.radio, v.radio_level) = (true, 85);
+                (v.distortion, v.distortion_level) = (true, 25);
+            }
+            Self::Monster => {
+                (v.pitch, v.bass, v.treble) = (-9, 6, -3);
+                (v.distortion, v.distortion_level) = (true, 45);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Board,
+    Voice,
     Market,
 }
 
@@ -83,6 +197,7 @@ const SOURCES: [Source; 2] = [Source::Uwupad, Source::Myinstants];
 #[derive(Default)]
 struct Market {
     query: String,
+    show_filters: bool,
     feeds: [Feed; 2],
     filters: Filters,
     request: usize,
@@ -175,14 +290,15 @@ struct Pad {
 }
 
 impl Pad {
-    fn load(settings: &Settings) -> Vec<Self> {
+    /// `first` keeps the ids apart from sounds of the last profile.
+    fn load(settings: &Settings, first: usize) -> Vec<Self> {
         let mut pads: Vec<_> = settings
             .files
             .iter()
             .enumerate()
-            .map(|(i, f)| Pad::from_file(i + 1, f))
+            .map(|(i, f)| Pad::from_file(first + i, f))
             .collect();
-        let mut next = pads.len() + 1;
+        let mut next = first + pads.len();
         Self::add_cues(&mut pads, &mut next, settings);
         pads
     }
@@ -245,6 +361,12 @@ impl Pad {
         })
     }
 
+    /// Every word of the search has to appear in the name.
+    fn matches(&self, query: &str) -> bool {
+        let name = search_words(self.title());
+        search_words(query).split(' ').all(|word| name.contains(word))
+    }
+
     fn title(&self) -> &str {
         match self.names {
             Some((de, en)) => t(de, en),
@@ -269,6 +391,10 @@ enum Target {
     Sound(Sound),
     Strip(Strip),
     Knob { gain: Option<Gain>, on: bool, flip: fn(&mut crate::routing::Voice) },
+    /// A level without a switch.
+    Level(Gain),
+    Profiles,
+    Voice(usize),
 }
 
 /// A right-click menu at the pointer.
@@ -279,27 +405,18 @@ struct Popup {
 
 #[derive(Clone, Copy, PartialEq)]
 enum ClipAction {
-    Options,
     Record(Option<Shortcut>),
     Remove,
     Delete,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Panel {
-    Filters(Filters),
-    Help,
+enum Step {
+    Welcome,
     Headphones,
     Microphone,
     Discord,
-    Info,
-    Playback,
-}
-
-impl Panel {
-    fn is_guide(self) -> bool {
-        matches!(self, Self::Headphones | Self::Microphone | Self::Discord)
-    }
+    Ready,
 }
 
 enum UpdateStatus {
@@ -312,7 +429,7 @@ enum UpdateStatus {
 
 pub struct Studio {
     update_status: UpdateStatus,
-    panel: Option<Panel>,
+    panel: Option<Step>,
     test_ping: Option<Preview>,
     test_monitor: bool,
     update: Option<crate::update::Update>,
@@ -329,7 +446,8 @@ pub struct Studio {
     monitor: bool,
     muted: bool,
     meter: f32,
-    menu: Option<Choice>,
+    /// The open settings page.
+    menu: Option<Page>,
     message: Option<String>,
     drag: Option<Drag>,
     pads: Vec<Pad>,
@@ -352,6 +470,141 @@ pub struct Studio {
     /// The window is too narrow for the voice rack next to the desk.
     rack_below: bool,
     popup: Option<Popup>,
+    /// Filters the soundboard by name.
+    board_query: String,
+    /// The soundboard search takes the keys. Otherwise 1 to 9 play sounds.
+    searching: bool,
+    /// Finds a setting by name, and whether this search takes the keys.
+    settings_query: String,
+    settings_searching: bool,
+    /// What is being renamed, with the text typed so far.
+    naming: Option<(Named, String)>,
+    /// Caret of the field it was last used in. Another field starts at its end.
+    caret: (Option<Field>, Caret),
+    /// The pointer is selecting text.
+    selecting: bool,
+    /// How far a long text is scrolled in its field.
+    text_shift: Rc<Cell<f32>>,
+    /// What waits for a second click to be removed.
+    dropping: Option<Named>,
+    /// What is set up for Discord. None until the first look.
+    report: Option<Report>,
+    /// The user asked for a check, so the button shows it.
+    checking: bool,
+    /// What Windows starts at sign-in, as of opening the settings.
+    autostart: autostart::State,
+    tray: Option<Tray>,
+}
+
+/// Where a setting can be found.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    Page(Page),
+    Voice,
+}
+
+#[derive(Debug)]
+struct Setting {
+    place: Place,
+    name: &'static str,
+    /// Other words people may try, in both languages.
+    words: &'static str,
+}
+
+/// Everything the search in the settings knows, in the order of the pages.
+fn all_settings() -> Vec<Setting> {
+    let s = |place, name, words| Setting { place, name, words };
+    let (mic, phones, mix, sounds) = (Place::Page(Page::Mic), Place::Page(Page::Phones), Place::Page(Page::Mix), Place::Page(Page::Sounds));
+    let help = Place::Page(Page::Help);
+    let (profiles, look, general, about) =
+        (Place::Page(Page::Profiles), Place::Page(Page::Look), Place::Page(Page::General), Place::Page(Page::About));
+    vec![
+        s(mic, t("Mikrofon wählen", "Choose microphone"), "gerät device eingang input aufnahme headset webcam"),
+        s(mic, t("Mikrofon-Lautstärke", "Microphone volume"), "pegel level gain lauter leiser louder"),
+        s(mic, t("Mikrofon stumm", "Mute microphone"), "stummschalten mute aus off"),
+        s(phones, t("Kopfhörer wählen", "Choose headphones"), "gerät device ausgang output lautsprecher speaker headset"),
+        s(phones, t("Eigene Stimme hören", "Hear your own voice"), "mithören monitor"),
+        s(phones, t("Mithör-Lautstärke", "Monitor volume"), "pegel level kopfhörer headphones"),
+        s(phones, t("Testton abspielen", "Play a test sound"), "ping test"),
+        s(mix, t("Mix-Ausgang wählen", "Choose mix output"), "discord kabel cable vb-cable vac weg route ausgang output"),
+        s(mix, t("Discord-Automatik", "Discord auto"), "auto automatisch mix starten start"),
+        s(mix, t("Direkt ins Mikrofon", "Straight into the mic"), "equalizer apo direct discord"),
+        s(sounds, t("Abspielverhalten", "Playback behavior"), "stoppen überlagern klick overlay stop replace"),
+        s(sounds, t("Lautstärke aller Clips", "Volume of all clips"), "pegel level sounds soundboard"),
+        s(sounds, t("Lautstärke einzelner Sounds", "Volume of single sounds"), "pegel level clip"),
+        s(profiles, t("Profile verwalten", "Manage profiles"), "neu new anlegen create umbenennen rename löschen delete kopieren copy icon bild picture"),
+        s(look, t("Farbthema", "Colour theme"), "dunkel dark hell light schwarz black aussehen look design color"),
+        s(look, t("Akzentfarbe", "Accent colour"), "hex code farbton hue color eigene farbe"),
+        s(general, t("Sprache", "Language"), "deutsch german englisch english"),
+        s(general, t("Bei der Anmeldung starten", "Start when I sign in"), "autostart windows startup hochfahren boot"),
+        s(general, t("Beim Schließen weiterlaufen", "Keep running when closed"), "hintergrund background tray beenden quit fenster window"),
+        s(help, t("Einrichtung neu starten", "Run the setup again"), "assistent wizard guide onboarding test"),
+        s(help, t("Discord hört mich nicht", "Discord cannot hear me"), "problem fehler kein ton no sound"),
+        s(help, t("Einrichtung prüfen", "Check the setup"), "installiert installed equalizer apo kabel cable vb-cable treiber driver"),
+        s(help, t("Tastenkürzel in Fono", "Shortcuts in Fono"), "tasten keys keyboard strg ctrl"),
+        s(about, t("Nach Updates suchen", "Check for updates"), "version neu new installieren install"),
+        s(about, "GitHub", "quellcode source code fehler melden bug report projekt project"),
+        s(Place::Voice, t("Eigene Stimmen und Voreinstellungen", "Own voices and presets"), "speichern save roboter robot funk radio monster tief hoch deep high preset"),
+        s(Place::Voice, "Pitch", "tonhöhe tiefer höher deeper higher"),
+        s(Place::Voice, t("Bass, Mitten und Höhen", "Bass, mid and treble"), "equalizer eq klang tone"),
+        s(Place::Voice, t("Verzerrung", "Distortion"), "effekt effect übersteuert overdrive"),
+        s(Place::Voice, t("Funkgerät und Metallisch", "Radio and metallic"), "effekt effect walkie talkie roboter robot"),
+        s(Place::Voice, t("Hall und Echo", "Reverb and echo"), "effekt effect raum room"),
+        s(Place::Voice, t("Rauschen und Gate", "Noise and gate"), "rauschunterdrückung suppression lüfter fan denoise"),
+        s(Place::Voice, t("Kompressor und Brummfilter", "Compressor and hum filter"), "leise laut quiet loud"),
+    ]
+}
+
+/// Settings whose name, page or other words contain every searched word.
+fn find_settings(query: &str) -> Vec<Setting> {
+    let query = search_words(query);
+    if query.is_empty() {
+        return vec![];
+    }
+    let mut found: Vec<_> = all_settings().into_iter().filter(|setting| {
+        let page = match setting.place {
+            Place::Page(page) => page.title().1,
+            Place::Voice => "stimme voice",
+        };
+        let text = search_words(&format!("{} {} {page}", setting.name, setting.words));
+        query.split(' ').all(|word| text.contains(word))
+    }).collect();
+    // A hit in the name comes before one in the other words.
+    found.sort_by_key(|setting| !search_words(setting.name).contains(&query));
+    found
+}
+
+/// The text field that takes the keys.
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Name(Named),
+    Settings,
+    Board,
+    Market,
+}
+
+/// So the menu in the title bar always fits the window.
+const MAX_PROFILES: usize = 10;
+const MAX_VOICES: usize = 12;
+const NAME_LENGTH: usize = 24;
+
+/// What the user can type a short text for.
+#[derive(Clone, Copy, PartialEq)]
+enum Named {
+    Profile(usize),
+    Voice(usize),
+    /// The accent colour, typed as a code.
+    Hex,
+    /// A level, typed as a number. `true` on the desk, where some show up too.
+    Level(Gain, bool),
+}
+
+fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as _)),
+        _ => None,
+    }
 }
 
 impl Studio {
@@ -368,7 +621,7 @@ impl Studio {
             Origin::Backup => Some(t("Einstellungen waren beschädigt. Sicherung geladen.", "Settings were damaged. Backup loaded.")),
             Origin::Reset => Some(t("Einstellungen waren beschädigt und sind zurückgesetzt. Die alte Datei bleibt erhalten.", "Settings were damaged and have been reset. The old file is kept.")),
         }.map(String::from);
-        set_light(settings.light);
+        set_look(settings.look);
         let devices = Devices::scan(&WindowsCables).unwrap_or_else(|e| {
             message = Some(e.to_string());
             Devices::default()
@@ -383,7 +636,7 @@ impl Studio {
             }
         }).detach();
         devices.suggest(&mut settings);
-        let pads = Pad::load(&settings);
+        let pads = Pad::load(&settings, 1);
         let next_id = pads.len() + 1;
         let muted = settings.muted;
         cx.observe_window_visibility(window, |s, visibility, _, cx| {
@@ -394,6 +647,7 @@ impl Studio {
         })
         .detach();
         Self::watch_discord(cx);
+        Self::watch_setup(cx);
         let (hotkeys, events) = Hotkeys::start();
         cx.spawn(async move |this, cx| {
             while let Ok(key) = events.recv().await {
@@ -409,8 +663,30 @@ impl Studio {
                 }).is_err() { break; }
             }
         }).detach();
+        let (tray, events) = Tray::start();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                if this.update_in(cx, |_, window, cx| match event {
+                    tray::Event::Open => {
+                        if let Some(hwnd) = native(window) {
+                            tray::show(hwnd);
+                        }
+                        window.activate_window();
+                    }
+                    tray::Event::Quit => cx.quit(),
+                }).is_err() { break; }
+            }
+        }).detach();
+        cx.on_app_quit(|s, _| {
+            s.tray.take();
+            async {}
+        }).detach();
+        let studio = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            studio.update(cx, |s, cx| s.close_window(window, cx)).unwrap_or(true)
+        });
         let mut studio = Self {
-            panel: settings.show_guide.then_some(Panel::Headphones),
+            panel: settings.show_guide.then_some(Step::Welcome),
             test_ping: None,
             test_monitor: false,
             update_status: UpdateStatus::Idle,
@@ -446,32 +722,50 @@ impl Studio {
             columns: 4,
             rack_below: false,
             popup: None,
+            board_query: String::new(),
+            searching: false,
+            settings_query: String::new(),
+            settings_searching: false,
+            naming: None,
+            caret: Default::default(),
+            selecting: false,
+            text_shift: Default::default(),
+            dropping: None,
+            report: None,
+            checking: false,
+            autostart: autostart::state(),
+            tray,
         };
-        for pad in &studio.pads {
-            if let Some(&key) = studio.settings.shortcuts.get(&pad.identity()) {
-                if studio.hotkeys.set(key, true) {
-                    studio.bindings.insert(pad.id, key);
-                } else {
-                    studio.message = Some(format!("{} · {}", pad.title(),
-                        t("Kürzel ist belegt oder ungültig.", "Shortcut unavailable or invalid.")));
-                }
-            }
-        }
+        studio.bind_saved();
         // Development aid: open a panel at start, e.g. FONO_PANEL=filters.
         #[cfg(debug_assertions)]
         if let Ok(name) = std::env::var("FONO_PANEL") {
             studio.panel = match name.as_str() {
-                "help" => Some(Panel::Help),
-                "info" => Some(Panel::Info),
-                "playback" => Some(Panel::Playback),
-                "filters" => Some(Panel::Filters(Filters::default())),
-                "guide" => Some(Panel::Headphones),
-                "discord" => Some(Panel::Discord),
+                "guide" => Some(Step::Welcome),
+                "guide-phones" => Some(Step::Headphones),
+                "guide-mic" => Some(Step::Microphone),
+                "discord" => Some(Step::Discord),
+                "ready" => Some(Step::Ready),
                 _ => studio.panel,
             };
             match name.as_str() {
-                "mic" => studio.menu = Some(Choice::Mic),
-                "clip" => studio.editor = studio.pads.first().map(|pad| (pad.id, ClipAction::Options)),
+                "mic" => studio.menu = Some(Page::Mic),
+                "phones" => studio.menu = Some(Page::Phones),
+                "route" => studio.menu = Some(Page::Mix),
+                "playback" => studio.menu = Some(Page::Sounds),
+                "profiles" => studio.menu = Some(Page::Profiles),
+                "voice" => studio.tab = Tab::Voice,
+                "help" => studio.menu = Some(Page::Help),
+                "filters" => {
+                    studio.tab = Tab::Market;
+                    studio.market.show_filters = true;
+                }
+                "record" => studio.editor = studio.pads.first().map(|pad| (pad.id, ClipAction::Record(None))),
+                "switch" => studio.popup = Some(Popup { at: point(px(700.), px(HEADER)), target: Target::Profiles }),
+                "look" => studio.menu = Some(Page::Look),
+                "general" => studio.menu = Some(Page::General),
+                "info" => studio.menu = Some(Page::About),
+                "clip" => studio.editor = studio.pads.first().map(|pad| (pad.id, ClipAction::Remove)),
                 "popup" => studio.popup = studio.pads.first().map(|pad| Popup {
                     at: point(px(500.), px(200.)),
                     target: Target::Pad(pad.id),
@@ -500,6 +794,49 @@ impl Studio {
             }).detach();
         }
         studio
+    }
+
+    /// Whether closing the window ends Fono. Otherwise it only hides.
+    fn close_window(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        // Without the icon, nothing would show that Fono is still running.
+        let (true, Some(tray), Some(hwnd)) = (self.settings.background, &self.tray, native(window)) else {
+            return true;
+        };
+        let first = !self.settings.background_noted;
+        if first {
+            tray.notify();
+        }
+        tray::hide(hwnd);
+        // Tests and previews belong to the window. Open menus would hold back
+        // shortcuts, Discord auto and reconnecting. The first-run guide stays.
+        self.stop_test();
+        self.market.preview = None;
+        self.finish_naming(true);
+        self.menu = None;
+        self.editor = None;
+        self.popup = None;
+        if !self.settings.show_guide {
+            self.close_panel();
+        }
+        if first {
+            self.settings.background_noted = true;
+            self.save();
+        }
+        cx.notify();
+        false
+    }
+
+    fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.message = autostart::set(on).err().map(|_| t("Autostart konnte nicht geändert werden.",
+            "Could not change what starts at sign-in.").into());
+        self.autostart = autostart::state();
+        cx.notify();
+    }
+
+    fn set_background(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.background = on;
+        self.save();
+        cx.notify();
     }
 
     fn handle_control(&mut self, command: ControlCommand, cx: &mut Context<Self>) {
@@ -549,7 +886,7 @@ impl Studio {
         // Starting by hand tries at once. If the device is still gone, keep waiting for it.
         self.waiting.mix = on && waiting && !self.live() && !self.setup_needed;
         self.settings.manual_live = self.live() || self.waiting.mix;
-        self.settings.auto_paused = !self.settings.direct && self.settings.auto_discord && self.auto.paused();
+        self.settings.auto_paused = self.follows_discord() && self.auto.paused();
         self.save();
     }
 
@@ -589,7 +926,38 @@ impl Studio {
     }
 
     fn guiding(&self) -> bool {
-        self.panel.is_some_and(Panel::is_guide)
+        self.panel.is_some()
+    }
+
+    fn go_to(&mut self, step: Step, cx: &mut Context<Self>) {
+        self.stop_test();
+        self.finish_naming(true);
+        self.message = None;
+        if step == Step::Discord {
+            // A cable may have been installed a moment ago.
+            self.refresh();
+        }
+        self.panel = Some(step);
+        if step == Step::Discord {
+            self.check_setup(cx);
+        }
+        cx.notify();
+    }
+
+    fn next_step(&mut self, cx: &mut Context<Self>) {
+        let next = match self.panel {
+            Some(Step::Welcome) => Step::Headphones,
+            Some(Step::Headphones) => Step::Microphone,
+            Some(Step::Microphone) => Step::Discord,
+            Some(Step::Discord) => Step::Ready,
+            _ => {
+                self.close_panel();
+                self.tab = Tab::Board;
+                cx.notify();
+                return;
+            }
+        };
+        self.go_to(next, cx);
     }
 
     fn close_panel(&mut self) {
@@ -697,7 +1065,6 @@ impl Studio {
                     }
                     if let Ok(devices) = &devices
                         && !s.guiding()
-                        && s.menu.is_none()
                         && s.reconnect(devices, cx)
                     {
                         attempts -= 1;
@@ -743,13 +1110,81 @@ impl Studio {
         true
     }
 
+    /// The steps for Discord are on screen.
+    fn shows_steps(&self) -> bool {
+        self.visible && match self.menu {
+            Some(page) => page == Page::Help,
+            None => self.panel == Some(Step::Discord),
+        }
+    }
+
+    /// Looks again every other second, but only while someone sees the result.
+    fn watch_setup(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(shown) = this.update(cx, |s, _| s.shows_steps()) else { break };
+                if shown && Self::look(&this, cx).await.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        }).detach();
+    }
+
+    async fn look(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> anyhow::Result<()> {
+        let target = |s: &Self| {
+            let input = if s.settings.direct {
+                Some(s.settings.mic.clone())
+            } else {
+                s.settings.route.as_ref().map(|pair| pair.capture.clone()).filter(|id| !id.is_empty())
+            };
+            (s.settings.mic.clone(), input)
+        };
+        let asked = this.update(cx, |s, _| target(s))?;
+        let (mic, input) = asked.clone();
+        let (report, devices) = cx.background_spawn(async move {
+            (checks::run(&mic, input.as_deref()), Devices::scan(&WindowsCables))
+        }).await;
+        this.update(cx, |s, cx| {
+            // A new cable shows up without a click. Lists that did not change stay as they are.
+            if let Ok(devices) = devices
+                && devices.routes.iter().map(Route::pair).ne(s.devices.routes.iter().map(Route::pair))
+            {
+                s.devices = devices;
+                s.devices.suggest(&mut s.settings);
+                cx.notify();
+            }
+            if target(s) == asked && s.report.as_ref() != Some(&report) {
+                s.report = Some(report);
+                cx.notify();
+            }
+        })
+    }
+
+    /// The button. The result may come at once, so the sign of life stays a moment.
+    fn check_setup(&mut self, cx: &mut Context<Self>) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let pause = cx.background_executor().timer(Duration::from_millis(500));
+            Self::look(&this, cx).await.ok();
+            pause.await;
+            this.update(cx, |s, cx| {
+                s.checking = false;
+                cx.notify();
+            }).ok();
+        }).detach();
+    }
+
     fn watch_discord(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(pair) = this.update(cx, |s, _| {
                     s.settings.route.clone().filter(|_| {
-                        !s.settings.direct
-                            && s.settings.auto_discord
+                        s.follows_discord()
                             && !s.settings.manual_live
                             && !s.guiding()
                     })
@@ -857,7 +1292,12 @@ impl Studio {
             this.update(cx, |s, cx| {
                 s.setting_up = false;
                 if s.settings.direct && s.settings.mic == mic {
-                    if status == Some(0) {
+                    if status == Some(0) && s.guiding() {
+                        // The setup only prepares. The mix starts later.
+                        s.message = None;
+                        s.setup_needed = false;
+                        s.check_setup(cx);
+                    } else if status == Some(0) {
                         s.settings.manual_live = true;
                         s.monitor = s.settings.monitor;
                         s.start(true, cx);
@@ -883,6 +1323,7 @@ impl Studio {
     }
 
     fn save(&mut self) {
+        self.settings.keep_profile();
         if !self.profile_readable || self.settings.save().is_err() {
             self.message = Some(t("Einstellungen konnten nicht gespeichert werden.", "Could not save the settings.").into());
         }
@@ -956,15 +1397,369 @@ impl Studio {
         }
     }
 
-    fn choose(&mut self, which: Choice, index: usize, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.stop_test();
+        self.finish_naming(true);
+        self.dropping = None;
+        self.market.preview = None;
+        self.message = None;
+        self.autostart = autostart::state();
+        self.clear_settings_search();
+        self.menu = Some(page);
+        if page == Page::Help {
+            self.check_setup(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.stop_test();
+        self.finish_naming(true);
+        self.dropping = None;
+        self.message = None;
         self.menu = None;
+        cx.notify();
+    }
+
+    /// The sounds on screen, in the order of their numbers.
+    fn shown_pads(&self) -> Vec<&Pad> {
+        self.pads.iter().filter(|pad| pad.matches(&self.board_query)).collect()
+    }
+
+    fn clear_settings_search(&mut self) {
+        self.settings_query.clear();
+        self.settings_searching = false;
+    }
+
+    /// Opens the place where a found setting lives.
+    fn open_place(&mut self, place: Place, cx: &mut Context<Self>) {
+        match place {
+            Place::Page(page) => self.open_settings(page, cx),
+            Place::Voice => {
+                self.clear_settings_search();
+                self.close_settings(cx);
+                self.close_panel();
+                self.tab = Tab::Voice;
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_search(&mut self) {
+        self.board_query.clear();
+        self.searching = false;
+    }
+
+    /// Registers the shortcuts of the profile in use.
+    fn bind_saved(&mut self) {
+        for pad in &self.pads {
+            if let Some(&key) = self.settings.shortcuts.get(&pad.identity()) {
+                if self.hotkeys.set(key, true) {
+                    self.bindings.insert(pad.id, key);
+                } else {
+                    self.message = Some(format!("{} · {}", pad.title(),
+                        t("Kürzel ist belegt oder ungültig.", "Shortcut unavailable or invalid.")));
+                }
+            }
+        }
+    }
+
+    /// Changes sounds, shortcuts and voice. The mix keeps running.
+    fn switch_profile(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == self.settings.profile || index >= self.settings.profiles.len() {
+            return;
+        }
+        // Files still being read would land in the wrong profile.
+        if self.importing || !self.market.saving.is_empty() {
+            self.message = Some(t("Bitte warte, bis der Vorgang fertig ist.", "Wait for the current task to finish.").into());
+            cx.notify();
+            return;
+        }
+        self.stop_test();
+        self.stop_clips();
+        self.message = None;
+        self.drag = None;
+        self.editor = None;
+        self.dropping = None;
+        self.voice_before_preset = None;
+        for (_, key) in self.bindings.drain() {
+            self.hotkeys.set(key, false);
+        }
+        let before = (self.settings.mic.clone(), self.settings.phones.clone());
+        self.settings.use_profile(index);
+        set_look(self.settings.look);
+        self.follow_devices(before, cx);
+        let old = std::mem::replace(&mut self.pads, Pad::load(&self.settings, self.next_id));
+        self.next_id += self.pads.len();
+        // Sounds in both profiles need not be read again.
+        for pad in self.pads.iter_mut().filter(|pad| pad.file.is_some()) {
+            pad.pcm = old.iter().find(|o| o.file == pad.file).and_then(|o| o.pcm.clone());
+        }
+        self.clear_search();
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.bind_saved();
+        self.apply_levels();
+        self.save();
+        cx.notify();
+    }
+
+    fn cycle_profile(&mut self, back: bool, cx: &mut Context<Self>) {
+        let count = self.settings.profiles.len();
+        self.switch_profile((self.settings.profile + if back { count - 1 } else { 1 }) % count, cx);
+    }
+
+    /// Adds a profile, fresh or as a copy, changes to it and asks for its name.
+    fn add_profile(&mut self, copy: Option<usize>, cx: &mut Context<Self>) {
+        self.finish_naming(true);
+        let count = self.settings.profiles.len();
+        if count >= MAX_PROFILES {
+            return;
+        }
+        self.settings.keep_profile();
+        let mut profile = copy.and_then(|i| self.settings.profiles.get(i)).cloned().unwrap_or_default();
+        if copy.is_none() {
+            // Told apart at a glance, even before anyone picks an icon.
+            let used = |name: &str| self.settings.profiles.iter()
+                .any(|p| matches!(&p.icon, Icon::Symbol(s) if s == name));
+            if let Some((name, _)) = SYMBOLS.iter().skip(1).find(|(name, _)| !used(name)) {
+                profile.icon = Icon::Symbol((*name).into());
+            }
+        }
+        profile.name = (count + 1..)
+            .map(|n| format!("{} {n}", t("Profil", "Profile")))
+            .find(|name| self.settings.profiles.iter().all(|p| p.name != *name))
+            .unwrap_or_default();
+        self.settings.profiles.push(profile);
+        self.switch_profile(count, cx);
+        if self.settings.profile != count {
+            // The change had to wait. Do not leave an unexpected profile behind.
+            self.settings.drop_profile(count);
+            return;
+        }
+        let message = self.message.take();
+        self.open_settings(Page::Profiles, cx);
+        self.message = message;
+        let name = self.settings.profiles[count].name.clone();
+        self.start_typing(Named::Profile(count), name);
+    }
+
+    /// The first click asks, the second removes. One profile always stays.
+    fn delete_profile(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.finish_naming(true);
+        let count = self.settings.profiles.len();
+        if count < 2 || index >= count {
+            return;
+        }
+        if self.dropping != Some(Named::Profile(index)) {
+            self.dropping = Some(Named::Profile(index));
+            cx.notify();
+            return;
+        }
+        if index == self.settings.profile {
+            self.switch_profile(if index == 0 { 1 } else { index - 1 }, cx);
+        }
+        if index != self.settings.profile {
+            self.dropping = None;
+            self.settings.drop_profile(index);
+            self.save();
+        }
+        cx.notify();
+    }
+
+    fn named(&mut self, what: Named) -> Option<(&mut String, &mut Icon)> {
+        match what {
+            Named::Profile(i) => self.settings.profiles.get_mut(i).map(|p| (&mut p.name, &mut p.icon)),
+            Named::Voice(i) => self.settings.voices.get_mut(i).map(|v| (&mut v.name, &mut v.icon)),
+            Named::Hex | Named::Level(..) => None,
+        }
+    }
+
+    fn set_icon(&mut self, what: Named, next: Icon, cx: &mut Context<Self>) {
+        if let Some((_, icon)) = self.named(what) {
+            *icon = next;
+            self.save();
+        }
+        cx.notify();
+    }
+
+    /// Saves the current effects as a voice of its own and asks for its name.
+    fn add_voice(&mut self, cx: &mut Context<Self>) {
+        self.finish_naming(true);
+        self.dropping = None;
+        let count = self.settings.voices.len();
+        if count >= MAX_VOICES {
+            return;
+        }
+        let name = (count + 1..)
+            .map(|n| format!("{} {n}", t("Stimme", "Voice")))
+            .find(|name| self.settings.voices.iter().all(|v| v.name != *name))
+            .unwrap_or_default();
+        self.settings.voices.push(crate::routing::SavedVoice {
+            name,
+            icon: Icon::Symbol("star".into()),
+            voice: self.settings.voice,
+        });
+        self.save();
+        let name = self.settings.voices[count].name.clone();
+        self.start_typing(Named::Voice(count), name);
+        cx.notify();
+    }
+
+    fn use_voice(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(voice) = self.settings.voices.get(index).map(|saved| saved.voice) else { return };
+        self.voice_before_preset.get_or_insert(self.settings.voice);
+        self.settings.voice = voice;
+        self.apply_levels();
+        self.save();
+        cx.notify();
+    }
+
+    fn delete_voice(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.dropping = None;
+        if index < self.settings.voices.len() {
+            self.settings.voices.remove(index);
+            self.save();
+        }
+        cx.notify();
+    }
+
+    /// Asks for a picture for what is being edited.
+    fn choose_picture(&mut self, what: Named, cx: &mut Context<Self>) {
+        self.message = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async {
+                rfd::FileDialog::new()
+                    .set_title(t("Bild auswählen", "Choose a picture"))
+                    .add_filter(t("Bilder", "Pictures"), &crate::avatar::FORMATS)
+                    .pick_file()
+                    .map(|path| crate::avatar::import(&path))
+            }).await;
+            this.update(cx, |s, cx| {
+                match result {
+                    // The list may have changed while the dialog was open.
+                    Some(Ok(icon)) if s.naming.as_ref().is_some_and(|(n, _)| *n == what) => {
+                        s.set_icon(what, icon, cx);
+                    }
+                    Some(Err(_)) => s.message = Some(t("Bild konnte nicht gelesen werden. Nimm PNG, JPG oder WebP.",
+                        "Could not read the picture. Use PNG, JPG or WebP.").into()),
+                    _ => {}
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+    }
+
+    /// An empty name keeps the old one.
+    fn finish_naming(&mut self, keep: bool) {
+        if let Some((Named::Level(gain, _), typed)) = &self.naming {
+            // Untouched, a rounded number must not replace the exact level.
+            let value = gain.read(typed).filter(|_| keep && *typed != self.typed_level(*gain));
+            let gain = *gain;
+            self.naming = None;
+            if let Some(value) = value {
+                self.set_level(gain, value);
+                self.save();
+            }
+            return;
+        }
+        if let Some((_, typed)) = self.naming.take_if(|(what, _)| *what == Named::Hex) {
+            if !keep || typed.trim_start_matches('#').is_empty() {
+                return;
+            }
+            if parse_hex(&typed) == Some(self.accent_code()) {
+                return;
+            }
+            if let Some(color) = parse_hex(&typed) {
+                self.settings.look.accent = Accent::Hex(color);
+                set_look(self.settings.look);
+                self.save();
+            } else {
+                self.message = Some(t("Kein gültiger Farbcode. Beispiel: #7FC4FF", "Not a colour code. Example: #7FC4FF").into());
+            }
+            return;
+        }
+        if let Some((what, typed)) = self.naming.take()
+            && keep
+            && !typed.trim().is_empty()
+            && let Some((name, _)) = self.named(what)
+        {
+            *name = typed.trim().to_owned();
+            self.save();
+        }
+    }
+
+    /// The guide needs one device at a time and continues after the choice.
+    fn leave_for_guide(&mut self) {
+        if self.guiding() {
+            self.menu = None;
+        }
+    }
+
+    /// Chooses where the mix goes: into a microphone, a cable or a plain output.
+    fn choose_way(&mut self, way: Way, cx: &mut Context<Self>) {
+        self.leave_for_guide();
+        self.report = None;
+        self.message = None;
+        // A new choice also replaces the device Fono is waiting for.
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut live = self.live() || waiting.mix;
+        self.monitor |= waiting.monitor;
+        let guiding = self.guiding();
+        let was_direct = self.settings.direct;
+        let mut name = None;
+        match way {
+            Way::Direct(mic) => {
+                if let Some(mic) = mic {
+                    self.settings.mic = mic;
+                }
+                // The guide only picks the route. The mix starts later.
+                live = !guiding;
+                self.settings.direct = true;
+            }
+            Way::Route(route) => {
+                let next = route.pair();
+                if was_direct || (self.settings.route.as_ref() != Some(&next) && self.auto.active()) {
+                    live = false;
+                }
+                if was_direct && next.is_cable() {
+                    self.settings.auto_discord = true;
+                    name = Some(route.name().to_owned());
+                }
+                self.settings.route = Some(next);
+                self.settings.direct = false;
+            }
+        }
+        self.settings.manual_live = live;
+        self.settings.auto_paused = false;
+        self.auto = Default::default();
+        self.start(live, cx);
+        self.keep_waiting(Dropout { mix: waiting.mix && live, ..waiting }, cx);
+        if let Some(name) = name.filter(|_| !guiding && self.message.is_none()) {
+            self.message = Some(format!("{} {name}",
+                t("Der Mix startet, sobald Discord diesen Eingang nutzt:", "The mix starts once Discord uses this input:")));
+        }
+        self.save();
+        cx.notify();
+    }
+
+    /// Whether the mix follows Discord. Discord can only use a cable.
+    fn follows_discord(&self) -> bool {
+        self.settings.auto_discord && self.cable_chosen()
+    }
+
+    fn cable_chosen(&self) -> bool {
+        !self.settings.direct && self.settings.route.as_ref().is_none_or(crate::routing::Pair::is_cable)
+    }
+
+    fn choose(&mut self, which: Page, index: usize, cx: &mut Context<Self>) {
+        self.leave_for_guide();
         self.message = None;
         // A new choice also replaces the device Fono is waiting for.
         let waiting = std::mem::take(&mut self.waiting);
         let mut live = self.live() || waiting.mix;
         self.monitor |= waiting.monitor;
         match which {
-            Choice::Mic => {
+            Page::Mic => {
                 let Some(mic) = self
                     .devices
                     .selectable_mics(self.settings.direct)
@@ -975,48 +1770,18 @@ impl Studio {
                 self.settings.mic.clone_from(&mic.id);
                 live |= self.settings.direct && self.settings.manual_live;
             }
-            Choice::Phones => self
+            Page::Phones => self
                 .settings
                 .phones
                 .clone_from(&self.devices.phones[index].id),
-            Choice::Cable => {
-                let direct = index == 0;
-                let switched = self.settings.direct && !direct;
-                let guiding = self.guiding();
-                if direct {
-                    // The guide only picks the route. The mix starts later.
-                    live = !guiding;
-                } else {
-                    let next = self.devices.routes[index - 1].pair();
-                    if self.settings.direct
-                        || (self.settings.route.as_ref() != Some(&next) && self.auto.active())
-                    {
-                        live = false;
-                    }
-                    self.settings.route = Some(next);
-                }
-                self.settings.direct = direct;
-                self.settings.auto_discord |= switched;
-                self.settings.manual_live = live;
-                self.settings.auto_paused = false;
-                self.auto = Default::default();
-                self.start(live, cx);
-                self.keep_waiting(Dropout { mix: waiting.mix && live, ..waiting }, cx);
-                if switched && !guiding && self.message.is_none() {
-                    self.message = Some(format!("{} {}",
-                        t("Der Mix startet, sobald Discord diesen Eingang nutzt:", "The mix starts once Discord uses this input:"),
-                        self.devices.routes[index - 1].capture_name()));
-                }
-                self.save();
-                cx.notify();
-                return;
-            }
+            // The mix output is chosen through `choose_way`.
+            _ => return,
         }
         if !live && !self.monitor {
             self.stop();
-        } else if which == Choice::Phones && !waiting.any() {
+        } else if which == Page::Phones && !waiting.any() {
             self.apply_monitor();
-        } else if which == Choice::Mic || live || waiting.any() {
+        } else if which == Page::Mic || live || waiting.any() {
             self.start(live, cx);
             self.keep_waiting(waiting, cx);
         }
@@ -1133,36 +1898,55 @@ impl Studio {
             Axis::Turn(from) => from + (drag.start - y) / drag.width,
         }
         .clamp(0., 1.);
-        if matches!(drag.gain, Gain::Pitch) {
-            self.settings.voice.pitch = (crate::voice::PITCH_MIN as f32
-                + factor * (crate::voice::PITCH_MAX - crate::voice::PITCH_MIN) as f32).round() as i32;
+        let gain = drag.gain;
+        let factor = if gain == Gain::Hue {
+            ((factor * 359.) as u16 / HUE_STEP * HUE_STEP) as f32 / 359.
+        } else {
+            factor
+        };
+        self.set_level(gain, factor);
+        cx.notify();
+    }
+
+    /// Sets a level from its share of the range, 0 to 1.
+    fn set_level(&mut self, gain: Gain, factor: f32) {
+        if let Some((value, range)) = gain.signed(&mut self.settings.voice) {
+            *value = ((factor * 2. - 1.) * range as f32).round() as i32;
             self.apply_levels();
-            cx.notify();
             return;
         }
-        if let Gain::Clip(id) = drag.gain {
+        if let Gain::Hue = gain {
+            self.settings.look.accent = Accent::Hue((factor * 359.).round() as u16);
+            set_look(self.settings.look);
+            return;
+        }
+        if let Gain::Clip(id) = gain {
             let Some(pad) = self.pads.iter().find(|pad| pad.id == id) else { return };
             let volume = (factor * 100.).round() as u32;
             self.settings.clip_volumes.insert(pad.identity(), volume);
-            cx.notify();
+            if let Some(engine) = &self.engine {
+                engine.controls.set_volume(id, volume);
+            }
             return;
         }
         let voice = &mut self.settings.voice;
-        let (level, max) = match drag.gain {
+        let (level, max) = match gain {
             Gain::Mic => (&mut self.settings.mic_gain, crate::bus::MAX_GAIN as f32),
             Gain::Monitor => (&mut self.settings.monitor_gain, 100.),
             Gain::Board => (&mut self.settings.clip_gain, 100.),
             Gain::Denoise => (&mut voice.denoise_level, 100.),
             Gain::Gate => (&mut voice.gate_level, crate::voice::GATE_RANGE as f32),
             Gain::Compress => (&mut voice.compress_level, 100.),
-            Gain::Pitch => unreachable!(),
+            Gain::Pitch | Gain::Bass | Gain::Mid | Gain::Treble | Gain::Hue => unreachable!(),
+            Gain::Distortion => (&mut voice.distortion_level, 100.),
+            Gain::Radio => (&mut voice.radio_level, 100.),
+            Gain::Metal => (&mut voice.metal_level, 100.),
             Gain::Echo => (&mut voice.echo_level, 100.),
             Gain::Clip(_) => unreachable!(),
             Gain::EchoDuration => (&mut voice.echo_duration, 100.),
         };
         *level = (factor * max).round() as u32;
         self.apply_levels();
-        cx.notify();
     }
 
     fn apply_levels(&self) {
@@ -1193,9 +1977,22 @@ impl Studio {
             Gain::Pitch => current.pitch = voice.pitch,
             Gain::Echo => current.echo_level = voice.echo_level,
             Gain::EchoDuration => current.echo_duration = voice.echo_duration,
+            Gain::Bass => current.bass = voice.bass,
+            Gain::Mid => current.mid = voice.mid,
+            Gain::Treble => current.treble = voice.treble,
+            Gain::Distortion => current.distortion_level = voice.distortion_level,
+            Gain::Radio => current.radio_level = voice.radio_level,
+            Gain::Metal => current.metal_level = voice.metal_level,
+            Gain::Hue => {
+                self.settings.look.accent = fresh.look.accent;
+                set_look(self.settings.look);
+            }
             Gain::Clip(id) => {
                 if let Some(pad) = self.pads.iter().find(|pad| pad.id == id) {
                     self.settings.clip_volumes.remove(&pad.identity());
+                    if let Some(engine) = &self.engine {
+                        engine.controls.set_volume(id, 100);
+                    }
                 }
             }
         }
@@ -1211,17 +2008,11 @@ impl Studio {
         cx.notify();
     }
 
-    fn voice_preset(&mut self, pitch: i32, denoise: bool, gate: bool, compress: bool, cx: &mut Context<Self>) {
+    fn voice_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
         if self.voice_before_preset.is_none() {
             self.voice_before_preset = Some(self.settings.voice);
         }
-        {
-            let v = &mut self.settings.voice;
-            v.pitch = pitch;
-            v.denoise = denoise;
-            v.gate = gate;
-            v.compress = compress;
-        }
+        preset.apply(&mut self.settings.voice);
         self.apply_levels();
         self.save();
         cx.notify();
@@ -1337,6 +2128,7 @@ impl Studio {
         self.cache(self.next_id, clip);
         self.next_id += 1;
         self.settings.files.insert(0, path);
+        self.clear_search();
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.save();
     }
@@ -1361,10 +2153,8 @@ impl Studio {
         };
         if market::is_link(&text) {
             self.add_link(text, cx);
-        } else if self.tab == Tab::Market {
-            let room = 80usize.saturating_sub(self.market.query.chars().count());
-            self.market.query.extend(text.chars().filter(|c| !c.is_control()).take(room));
-            self.typed(cx);
+        } else if matches!(self.field(), Some(Field::Board | Field::Market)) {
+            self.type_text(&text, cx);
         }
     }
 
@@ -1394,6 +2184,7 @@ impl Studio {
             && path.is_file()
         {
             if self.settings.files.contains(&path) {
+                self.clear_search();
                 self.tab = Tab::Board;
                 self.market.preview = None;
                 if let Some(index) = self.pads.iter().position(|p| p.file.as_ref() == Some(&path)) {
@@ -1422,7 +2213,11 @@ impl Studio {
                 s.market.saving.retain(|a| *a != sound.audio);
                 match result {
                     Ok((path, clip)) => {
-                        if let Some(old) = s.settings.downloads.insert(sound.audio.clone(), path.clone())
+                        let old = s.settings.downloads.insert(sound.audio.clone(), path.clone());
+                        if let Some(old) = &old {
+                            s.settings.replace_file(old, &path);
+                        }
+                        if let Some(old) = old
                             && let Some(pad) = s.pads.iter_mut().find(|p| p.file.as_ref() == Some(&old))
                         {
                             let id = pad.id;
@@ -1465,7 +2260,6 @@ impl Studio {
     }
 
     fn apply_filters(&mut self, filters: Filters, cx: &mut Context<Self>) {
-        self.panel = None;
         let old = self.market.filters;
         self.market.filters = filters;
         if old.source != filters.source {
@@ -1647,11 +2441,47 @@ impl Studio {
         cx.notify();
     }
 
-    fn set_light(&mut self, light: bool, cx: &mut Context<Self>) {
-        set_light(light);
-        self.settings.light = light;
+    fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
+        self.settings.look = look;
+        set_look(look);
         self.save();
         cx.notify();
+    }
+
+    /// Lets the profile in use differ from the standard, or follow it again.
+    fn set_own(&mut self, group: Group, on: bool, cx: &mut Context<Self>) {
+        let before = (self.settings.mic.clone(), self.settings.phones.clone());
+        self.message = None;
+        self.voice_before_preset = None;
+        self.settings.set_own(group, on);
+        set_look(self.settings.look);
+        self.follow_devices(before, cx);
+        self.apply_levels();
+        self.save();
+        cx.notify();
+    }
+
+    /// Reopens what runs if the microphone or headphones are now different ones.
+    fn follow_devices(&mut self, (mic, phones): (String, String), cx: &mut Context<Self>) {
+        let (mic, phones) = (mic != self.settings.mic, phones != self.settings.phones);
+        if !mic && !phones {
+            return;
+        }
+        let waiting = std::mem::take(&mut self.waiting);
+        let live = self.live() || waiting.mix;
+        self.monitor |= waiting.monitor;
+        let monitor = self.monitor;
+        if !live && !monitor {
+            self.stop();
+            return;
+        }
+        if mic || waiting.any() {
+            self.start(live, cx);
+        } else {
+            self.apply_monitor();
+        }
+        // A device that is not there yet is awaited like after a disconnect.
+        self.keep_waiting(Dropout { mix: live, monitor }, cx);
     }
 
     fn set_playback(&mut self, playback: Playback, cx: &mut Context<Self>) {
@@ -1714,10 +2544,11 @@ impl Studio {
                 || !pad.deletable() || std::fs::remove_file(path).is_err()
             {
                 self.message = Some(t("Datei konnte nicht gelöscht werden.", "Could not delete the file.").into());
-                self.editor = Some((id, ClipAction::Options));
+                self.editor = None;
                 return;
             }
             self.settings.downloads.retain(|_, f| f != path);
+            self.settings.forget_file(path);
         }
         self.settings.shortcuts.remove(&pad.identity());
         if let Some(path) = &pad.file {
@@ -1820,23 +2651,73 @@ impl Studio {
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if self.popup.is_some() {
+        if self.edit_key(key, modifiers, cx) {
+            return;
+        }
+        // A level typed in a menu comes first.
+        if self.popup.is_some() && self.naming.is_none() {
             if key == "escape" && !event.is_held {
                 self.popup = None;
                 cx.notify();
             }
             return;
         }
-        if let Some(panel) = self.panel {
+        if self.naming.is_some() {
+            // Letters arrive through the input handler below.
+            match key {
+                "enter" if !event.is_held => self.finish_naming(true),
+                "escape" if !event.is_held => self.finish_naming(false),
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        // Only while the question is on screen.
+        let asked = self.dropping.filter(|what| match what {
+            Named::Profile(_) => self.menu == Some(Page::Profiles),
+            Named::Voice(_) => self.menu.is_none() && self.tab == Tab::Voice && self.panel.is_none(),
+            _ => false,
+        });
+        if let Some(what) = asked && matches!(key, "enter" | "escape") {
+            if event.is_held {
+                return;
+            }
+            match what {
+                Named::Profile(i) if key == "enter" => self.delete_profile(i, cx),
+                Named::Voice(i) if key == "enter" => self.delete_voice(i, cx),
+                _ => self.dropping = None,
+            }
+            cx.notify();
+            return;
+        }
+        if self.menu.is_some() && key == "f" && modifiers.control && !modifiers.alt && !modifiers.shift {
+            self.settings_searching = true;
+            cx.notify();
+            return;
+        }
+        if self.menu.is_some() && self.settings_searching {
+            match key {
+                "escape" if !event.is_held => self.clear_settings_search(),
+                "enter" if !event.is_held => {
+                    if let Some(found) = find_settings(&self.settings_query).first() {
+                        self.open_place(found.place, cx);
+                    }
+                }
+                // Letters arrive through the input handler below.
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        if self.panel.is_some() {
             if self.menu.is_some() {
                 if key == "escape" && !event.is_held {
-                    self.menu = None;
-                    cx.notify();
+                    self.close_settings(cx);
                 }
                 return;
             }
-            if let Panel::Filters(filters) = panel && key == "enter" && !event.is_held {
-                self.apply_filters(filters, cx);
+            if key == "enter" && !event.is_held {
+                self.next_step(cx);
             } else if key == "escape" && !event.is_held {
                 self.close_panel();
                 cx.notify();
@@ -1846,8 +2727,10 @@ impl Studio {
         if let Some((id, action)) = self.editor {
             if event.is_held { return; }
             if key == "escape" {
-                self.editor = (action != ClipAction::Options).then_some((id, ClipAction::Options));
+                self.editor = None;
                 self.message = None;
+            } else if key == "enter" && matches!(action, ClipAction::Remove | ClipAction::Delete) {
+                self.remove(id, action == ClipAction::Delete);
             } else if let ClipAction::Record(pending) = action {
                 if key == "enter" && modifiers == Modifiers::default() && pending.is_some() {
                     self.bind(id, pending);
@@ -1861,6 +2744,10 @@ impl Studio {
             cx.notify();
             return;
         }
+        if key == "tab" && modifiers.control && !modifiers.alt && !event.is_held {
+            self.cycle_profile(modifiers.shift, cx);
+            return;
+        }
         if (modifiers.control || modifiers.platform)
             && !modifiers.alt
             && key == "v"
@@ -1869,14 +2756,31 @@ impl Studio {
             self.paste(cx);
             return;
         }
+        if key == "f" && modifiers.control && !modifiers.alt && !modifiers.shift
+            && self.menu.is_none() && self.tab != Tab::Market
+        {
+            self.tab = Tab::Board;
+            self.searching = true;
+            cx.notify();
+            return;
+        }
+        if self.searching && self.tab == Tab::Board && self.menu.is_none() {
+            match key {
+                "escape" => self.clear_search(),
+                "enter" if !event.is_held && !self.board_query.is_empty() => {
+                    if let Some(id) = self.shown_pads().first().map(|pad| pad.id) {
+                        self.trigger(id, cx);
+                    }
+                }
+                // Letters arrive through the input handler below.
+                _ => return,
+            }
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+            return;
+        }
         if self.tab == Tab::Market && self.menu.is_none() {
             match key {
-                "backspace" => {
-                    if self.market.query.pop().is_some() {
-                        self.typed(cx);
-                    }
-                    return;
-                }
                 "enter" => {
                     self.search(true, cx);
                     return;
@@ -1900,24 +2804,81 @@ impl Studio {
             return;
         }
         if key == "escape" {
-            if self.menu.take().is_none() {
-                self.stop_clips();
-                self.message = None;
+            if self.menu.is_some() {
+                self.close_settings(cx);
+                return;
             }
+            self.stop_clips();
+            self.message = None;
             cx.notify();
         } else if self.menu.is_none()
             && !self.importing
             && let Ok(n @ 1..=9) = key.parse::<usize>()
-            && let Some(pad) = self.pads.get(n - 1)
+            && let Some(id) = self.shown_pads().get(n - 1).map(|pad| pad.id)
         {
-            self.trigger(pad.id, cx);
+            self.trigger(id, cx);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Feed, Market, Pad, Settings, Sound, Source};
+    use super::{Feed, Gain, Market, Pad, Preset, Settings, Sound, Source};
+
+    #[test]
+    fn settings_are_found_by_other_words() {
+        use super::{Page, Place, find_settings};
+        let first = |query: &str| find_settings(query).first().map(|setting| setting.place);
+        assert_eq!(first("autostart"), Some(Place::Page(Page::General)));
+        assert_eq!(first("DARK"), Some(Place::Page(Page::Look)));
+        assert_eq!(first("vb-cable"), Some(Place::Page(Page::Mix)));
+        assert_eq!(first("bass"), Some(Place::Voice));
+        assert_eq!(first("github"), Some(Place::Page(Page::About)));
+        assert!(first("  ").is_none() && first("autostart bass").is_none());
+    }
+
+    #[test]
+    fn typed_levels() {
+        let near = |gain: Gain, text: &str, share: f32| {
+            let got = gain.read(text).unwrap();
+            assert!((got - share).abs() < 1e-4, "{gain:?} {text}: {got}");
+        };
+        near(Gain::Board, "39", 0.39);
+        near(Gain::Clip(4), " 39 %", 0.39);
+        near(Gain::Mic, "98", 0.196);
+        near(Gain::Mic, "9999", 1.);
+        near(Gain::Bass, "-6", 0.25);
+        near(Gain::Bass, "+12 dB", 1.);
+        near(Gain::Pitch, "0", 0.5);
+        near(Gain::Gate, "-50", 0.5);
+        near(Gain::Board, "49,6", 0.496);
+        for text in ["", "-", "%", "+-3", "1.2.3"] {
+            assert!(Gain::Board.read(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn board_search_needs_every_word() {
+        let pad = Pad::from_file(1, std::path::Path::new("KFC_Pigeon-Yodel.mp3"));
+        for hit in ["", "  ", "pigeon", "YOD kfc", "kfc-pig"] {
+            assert!(pad.matches(hit), "{hit}");
+        }
+        assert!(!pad.matches("pigeon rabbit"));
+        assert!(Pad::from_file(1, std::path::Path::new("кот.mp3")).matches("КО"));
+    }
+
+    #[test]
+    fn natural_preset_clears_every_colour() {
+        let mut v = crate::routing::Voice::default();
+        for preset in [Preset::Monster, Preset::Radio, Preset::Robot, Preset::High, Preset::Deep] {
+            preset.apply(&mut v);
+            assert!(v.any());
+            v.echo = true;
+            Preset::Natural.apply(&mut v);
+            assert!(!v.any());
+        }
+    }
+
 
     fn sound(name: &str) -> Sound {
         Sound { title: name.into(), audio: name.into() }
@@ -1960,10 +2921,10 @@ mod tests {
     #[test]
     fn removed_cue_stays_off_the_board_after_reload() {
         let mut settings: super::Settings = serde_json::from_str("{}").unwrap();
-        let pads = Pad::load(&settings);
+        let pads = Pad::load(&settings, 1);
         settings.hidden_cues.insert(pads[0].identity());
         let saved = serde_json::to_vec(&settings).unwrap();
-        let restored = Pad::load(&serde_json::from_slice(&saved).unwrap());
+        let restored = Pad::load(&serde_json::from_slice(&saved).unwrap(), 1);
         assert!(restored.iter().map(Pad::identity).eq(pads[1..].iter().map(Pad::identity)));
         assert!(restored.iter().enumerate().all(|(i, pad)| pad.id == i + 1));
     }
@@ -1972,7 +2933,7 @@ mod tests {
     fn restoring_cues_preserves_existing_pads_and_ids() {
         let mut settings = super::Settings::default();
         settings.files.push("custom.wav".into());
-        let mut pads = Pad::load(&settings);
+        let mut pads = Pad::load(&settings, 1);
         let count = pads.len();
         let mut next = count + 1;
         let removed = pads.remove(1).identity();
@@ -2007,7 +2968,183 @@ mod tests {
     }
 }
 
-/// Text for the marketplace search. Typing always adds at the end.
+impl Studio {
+    fn field(&self) -> Option<Field> {
+        if let Some((what, _)) = &self.naming {
+            return Some(Field::Name(*what));
+        }
+        if self.popup.is_some() || self.editor.is_some() {
+            return None;
+        }
+        if self.menu.is_some() {
+            return self.settings_searching.then_some(Field::Settings);
+        }
+        match self.tab {
+            _ if self.panel.is_some() => None,
+            Tab::Board if self.searching => Some(Field::Board),
+            Tab::Market => Some(Field::Market),
+            _ => None,
+        }
+    }
+
+    fn text(&self, field: Field) -> &str {
+        match field {
+            Field::Name(_) => self.naming.as_ref().map_or("", |(_, text)| text),
+            Field::Settings => &self.settings_query,
+            Field::Board => &self.board_query,
+            Field::Market => &self.market.query,
+        }
+    }
+
+    fn typing(&self) -> &str {
+        self.field().map_or("", |field| self.text(field))
+    }
+
+    fn caret(&self) -> Caret {
+        let text = self.typing();
+        match self.caret {
+            (Some(field), caret) if Some(field) == self.field() => caret.fit(text),
+            _ => Caret::end(text),
+        }
+    }
+
+    /// Opens a field with its text selected, so typing replaces it.
+    fn start_typing(&mut self, what: Named, text: String) {
+        self.dropping = None;
+        self.caret = (Some(Field::Name(what)), Caret::all(&text));
+        self.naming = Some((what, text));
+    }
+
+    /// The number of a level without its unit.
+    fn typed_level(&self, gain: Gain) -> String {
+        self.level(gain).1.chars().take_while(|c| c.is_ascii_digit() || "+-".contains(*c)).collect()
+    }
+
+    fn accent_code(&self) -> u32 {
+        match self.settings.look.accent {
+            Accent::Hex(color) => color & 0xffffff,
+            _ => pal().accent,
+        }
+    }
+
+    /// Changes the text or caret of the field in use.
+    fn edit(&mut self, change: impl FnOnce(&mut String, &mut Caret), cx: &mut Context<Self>) {
+        let Some(field) = self.field() else { return };
+        let mut caret = self.caret();
+        let slot = match field {
+            Field::Name(_) => match &mut self.naming {
+                Some((_, text)) => text,
+                None => return,
+            },
+            Field::Settings => &mut self.settings_query,
+            Field::Board => &mut self.board_query,
+            Field::Market => &mut self.market.query,
+        };
+        let before = slot.clone();
+        change(slot, &mut caret);
+        let changed = *slot != before;
+        self.caret = (Some(field), caret);
+        match field {
+            Field::Board if changed => self.scroll.set_offset(point(px(0.), px(0.))),
+            Field::Market if changed => self.typed(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Puts typed or pasted text in place of the selection.
+    fn type_text(&mut self, new: &str, cx: &mut Context<Self>) {
+        let Some(field) = self.field() else { return };
+        let (most, code) = match field {
+            Field::Name(Named::Hex) => (7, true),
+            Field::Name(Named::Level(..)) => (6, false),
+            Field::Name(_) => (NAME_LENGTH, false),
+            Field::Settings => (40, false),
+            Field::Board | Field::Market => (80, false),
+        };
+        let number = matches!(field, Field::Name(Named::Level(..)));
+        let new: String = new.chars().filter(|c| if code {
+            *c == '#' || c.is_ascii_hexdigit()
+        } else if number {
+            c.is_ascii_digit() || "+-.,".contains(*c)
+        } else {
+            !c.is_control()
+        }).collect();
+        if new.is_empty() {
+            return;
+        }
+        self.edit(|text, caret| {
+            // A whole colour code always replaces what is there.
+            if code && new.len() > 1 && parse_hex(&new).is_some() {
+                *caret = Caret::all(text);
+            }
+            let kept = text.chars().count() - text[caret.range()].chars().count();
+            let new: String = new.chars().take(most.max(kept) - kept).collect();
+            caret.insert(text, &new);
+        }, cx);
+    }
+
+    /// The usual keys of a text field. Returns whether the key was one of them.
+    fn edit_key(&mut self, key: &str, modifiers: Modifiers, cx: &mut Context<Self>) -> bool {
+        let Some(field) = self.field() else { return false };
+        if modifiers.alt || modifiers.platform {
+            return false;
+        }
+        let word = modifiers.control;
+        let step = match key {
+            "left" | "backspace" if word => edit::Step::WordLeft,
+            "right" | "delete" if word => edit::Step::WordRight,
+            "left" | "backspace" => edit::Step::Left,
+            "right" | "delete" => edit::Step::Right,
+            "home" => edit::Step::Start,
+            "end" => edit::Step::End,
+            "a" if word => {
+                self.edit(|text, caret| *caret = Caret::all(text), cx);
+                return true;
+            }
+            "c" | "x" if word => {
+                let picked = self.typing()[self.caret().range()].to_owned();
+                if !picked.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(picked));
+                    if key == "x" {
+                        self.edit(|text, caret| caret.insert(text, ""), cx);
+                    }
+                }
+                return true;
+            }
+            "v" if word => {
+                if matches!(field, Field::Board | Field::Market) {
+                    // Files and sound links are added instead.
+                    self.paste(cx);
+                } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.type_text(&text, cx);
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        let delete = matches!(key, "backspace" | "delete");
+        self.edit(|text, caret| if delete {
+            caret.delete(text, step);
+        } else {
+            caret.step(text, step, modifiers.shift);
+        }, cx);
+        true
+    }
+
+    /// A click, double click or drag in the field.
+    fn point_at(&mut self, at: usize, clicks: usize, extend: bool, cx: &mut Context<Self>) {
+        self.edit(|text, caret| {
+            let at = Caret { from: at, at }.fit(text).at;
+            match clicks {
+                2 => caret.word(text, at),
+                3.. => *caret = Caret::all(text),
+                _ => caret.place(at, extend),
+            }
+        }, cx);
+    }
+}
+
 impl EntityInputHandler for Studio {
     fn text_for_range(
         &mut self,
@@ -2016,7 +3153,7 @@ impl EntityInputHandler for Studio {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let text: Vec<u16> = self.market.query.encode_utf16().collect();
+        let text: Vec<u16> = self.typing().encode_utf16().collect();
         let range = range.start.min(text.len())..range.end.min(text.len());
         *adjusted = Some(range.clone());
         Some(String::from_utf16_lossy(&text[range]))
@@ -2028,10 +3165,11 @@ impl EntityInputHandler for Studio {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let end = self.market.query.encode_utf16().count();
+        let (text, caret) = (self.typing(), self.caret());
+        let units = |at: usize| text[..at].encode_utf16().count();
         Some(UTF16Selection {
-            range: end..end,
-            reversed: false,
+            range: units(caret.range().start)..units(caret.range().end),
+            reversed: caret.at < caret.from,
         })
     }
 
@@ -2048,15 +3186,7 @@ impl EntityInputHandler for Studio {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tab != Tab::Market || self.menu.is_some() || self.panel.is_some() {
-            return;
-        }
-        let room = 80usize.saturating_sub(self.market.query.chars().count());
-        let added: String = text.chars().filter(|c| !c.is_control()).take(room).collect();
-        if !added.is_empty() {
-            self.market.query.push_str(&added);
-            self.typed(cx);
-        }
+        self.type_text(text, cx);
     }
 
     fn replace_and_mark_text_in_range(

@@ -10,6 +10,8 @@ pub const GATE_FLOOR: i32 = -80;
 pub const GATE_RANGE: u32 = 60;
 pub const PITCH_MIN: i32 = -12;
 pub const PITCH_MAX: i32 = 12;
+/// Bass, mid and treble in dB, down and up.
+pub const TONE_RANGE: i32 = 12;
 
 const PITCH_BUF: usize = 8192;
 const PITCH_MASK: usize = PITCH_BUF - 1;
@@ -32,6 +34,16 @@ pub struct Params {
     pub echo: Option<u32>,
     /// Echo duration 0..=100, mapped to a short-to-long delay.
     pub echo_duration: Option<u32>,
+    /// Tone controls in dB. Zero leaves the band alone.
+    pub bass: i32,
+    pub mid: i32,
+    pub treble: i32,
+    /// Overdrive 0..=100.
+    pub distortion: Option<u32>,
+    /// Narrow, driven sound of a two-way radio 0..=100.
+    pub radio: Option<u32>,
+    /// Ring modulation 0..=100.
+    pub metal: Option<u32>,
 }
 
 impl Params {
@@ -42,17 +54,35 @@ impl Params {
             | (self.compress.is_some() as u32) << 3
             | ((self.pitch != 0) as u32) << 4
             | (self.echo.is_some() as u32) << 5
-            | (self.echo_duration.is_some() as u32) << 6;
+            | (self.echo_duration.is_some() as u32) << 6
+            | (self.distortion.is_some() as u32) << 7
+            | (self.radio.is_some() as u32) << 8
+            | (self.metal.is_some() as u32) << 9
+            | (self.tone() as u32) << 10;
+        let db = |value: i32| (value.clamp(-TONE_RANGE, TONE_RANGE) + 128) as u32;
         let pitch = self.pitch.clamp(PITCH_MIN, PITCH_MAX);
         [
             flags,
-            self.denoise.unwrap_or(0) | (self.echo_duration.unwrap_or(50) << 8),
-            self.gate.unwrap_or(0) | (self.echo.unwrap_or(0) << 8),
-            self.compress.unwrap_or(0) | ((pitch + 128) as u32) << 8,
+            // Effects before version 5 never look at the upper halves.
+            self.denoise.unwrap_or(0)
+                | self.echo_duration.unwrap_or(50) << 8
+                | self.distortion.unwrap_or(0) << 16
+                | self.radio.unwrap_or(0) << 24,
+            self.gate.unwrap_or(0)
+                | self.echo.unwrap_or(0) << 8
+                | self.metal.unwrap_or(0) << 16
+                | db(self.bass) << 24,
+            self.compress.unwrap_or(0)
+                | ((pitch + 128) as u32) << 8
+                | db(self.mid) << 16
+                | db(self.treble) << 24,
         ]
     }
     pub fn unpack(w: [u32; 4]) -> Self {
         let on = |bit: u32, value: u32, max: u32| (w[0] & bit != 0).then_some(value.min(max));
+        let db = |value: u32| if w[0] & 1024 != 0 {
+            ((value & 0xff) as i32 - 128).clamp(-TONE_RANGE, TONE_RANGE)
+        } else { 0 };
         Self {
             denoise: on(1, w[1] & 0xff, 100),
             gate: on(2, w[2] & 0xff, GATE_RANGE),
@@ -63,10 +93,20 @@ impl Params {
             } else { 0 },
             echo: on(32, (w[2] >> 8) & 0xff, 100),
             echo_duration: on(64, (w[1] >> 8) & 0xff, 100),
+            bass: db(w[2] >> 24),
+            mid: db(w[3] >> 16),
+            treble: db(w[3] >> 24),
+            distortion: on(128, (w[1] >> 16) & 0xff, 100),
+            radio: on(256, w[1] >> 24, 100),
+            metal: on(512, (w[2] >> 16) & 0xff, 100),
         }
     }
     pub fn active(&self) -> bool {
         self.denoise.is_some() || self.gate.is_some() || self.highpass || self.compress.is_some() || self.pitch != 0 || self.echo.is_some()
+            || self.tone() || self.distortion.is_some() || self.radio.is_some() || self.metal.is_some()
+    }
+    fn tone(&self) -> bool {
+        self.bass != 0 || self.mid != 0 || self.treble != 0
     }
 }
 
@@ -100,6 +140,38 @@ impl Biquad {
             z1: 0.,
             z2: 0.,
         }
+    }
+    /// Butterworth low-pass, RBJ cookbook.
+    fn lowpass(rate: f32, freq: f32) -> Self {
+        let (s, c) = (TAU * freq.min(rate * 0.45) / rate).sin_cos();
+        let alpha = s * FRAC_1_SQRT_2;
+        Self::normalized([(1. - c) / 2., 1. - c, (1. - c) / 2.], [1. + alpha, -2. * c, 1. - alpha])
+    }
+    /// Bell around one frequency, about two octaves wide.
+    fn bell(rate: f32, freq: f32, db: f32) -> Self {
+        let a = 10f32.powf(db / 40.);
+        let (s, c) = (TAU * freq / rate).sin_cos();
+        let alpha = s * FRAC_1_SQRT_2;
+        Self::normalized([1. + alpha * a, -2. * c, 1. - alpha * a], [1. + alpha / a, -2. * c, 1. - alpha / a])
+    }
+    /// Everything below (`side` = 1) or above (`side` = -1) one frequency.
+    fn shelf(rate: f32, freq: f32, db: f32, side: f32) -> Self {
+        let a = 10f32.powf(db / 40.);
+        let (s, c) = (TAU * freq.min(rate * 0.45) / rate).sin_cos();
+        let c = c * side;
+        let slope = 2. * a.sqrt() * s * FRAC_1_SQRT_2;
+        let (up, down) = (a + 1., a - 1.);
+        Self::normalized(
+            [a * (up - down * c + slope), side * 2. * a * (down - up * c), a * (up - down * c - slope)],
+            [up + down * c + slope, side * -2. * (down + up * c), up + down * c - slope],
+        )
+    }
+    fn normalized(b: [f32; 3], a: [f32; 3]) -> Self {
+        Self { b0: b[0] / a[0], b1: b[1] / a[0], b2: b[2] / a[0], a1: a[1] / a[0], a2: a[2] / a[0], z1: 0., z2: 0. }
+    }
+    /// New coefficients for running audio. The history stays, so nothing clicks.
+    fn retune(&mut self, next: Self) {
+        *self = Self { z1: self.z1, z2: self.z2, ..next };
     }
     fn run(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
@@ -162,6 +234,9 @@ pub struct Chain {
     echo_buffer: Box<[f32]>,
     echo_index: usize,
     echo_delay: f32,
+    tone: [Biquad; 3],
+    radio: [Biquad; 4],
+    metal_phase: f32,
 }
 
 impl Chain {
@@ -197,6 +272,9 @@ impl Chain {
             echo_buffer: vec![0.; ECHO_BUF].into_boxed_slice(),
             echo_index: 0,
             echo_delay: 0.,
+            tone: Default::default(),
+            radio: Default::default(),
+            metal_phase: 0.,
         };
         chain.set_rate(rate as f32);
         chain
@@ -217,6 +295,23 @@ impl Chain {
         self.rms = smoothing(rate, 0.015);
         self.attack = smoothing(rate, 0.004);
         self.release = smoothing(rate, 0.25);
+        self.tune_tone(self.params);
+        self.tune_radio(self.params.radio.unwrap_or(0));
+    }
+
+    fn tune_tone(&mut self, p: Params) {
+        self.tone[0].retune(Biquad::shelf(self.rate, 220., p.bass as f32, 1.));
+        self.tone[1].retune(Biquad::bell(self.rate, 1100., p.mid as f32));
+        self.tone[2].retune(Biquad::shelf(self.rate, 3800., p.treble as f32, -1.));
+    }
+
+    /// More radio means a narrower band, from almost open to a walkie-talkie.
+    fn tune_radio(&mut self, amount: u32) {
+        let a = amount as f32 * 0.01;
+        let (low, high) = (80. * 7f32.powf(a), 12000. * 0.2f32.powf(a));
+        for (i, band) in self.radio.iter_mut().enumerate() {
+            band.retune(if i < 2 { Biquad::highpass(self.rate, low) } else { Biquad::lowpass(self.rate, high) });
+        }
     }
 
     pub fn params(&self) -> Params {
@@ -252,6 +347,19 @@ impl Chain {
         if params.highpass && !self.params.highpass {
             self.highpass.z1 = 0.;
             self.highpass.z2 = 0.;
+        }
+        // Runs once per audio block, so only a change may cost anything.
+        if (params.bass, params.mid, params.treble) != (self.params.bass, self.params.mid, self.params.treble) {
+            if !self.params.tone() {
+                self.tone = Default::default();
+            }
+            self.tune_tone(params);
+        }
+        if params.radio != self.params.radio && let Some(amount) = params.radio {
+            if self.params.radio.is_none() {
+                self.radio = Default::default();
+            }
+            self.tune_radio(amount);
         }
         self.params = params;
     }
@@ -354,6 +462,32 @@ impl Chain {
             v = s_a * w_a + s_b * w_b;
             self.pitch_write = (write + 1) & PITCH_MASK;
         }
+        if let Some(amount) = p.metal {
+            let wet = amount as f32 * 0.01;
+            self.metal_phase = (self.metal_phase + 70. / self.rate).fract();
+            v *= 1. - wet + 1.4 * wet * (TAU * self.metal_phase).sin();
+        }
+        if let Some(amount) = p.distortion {
+            let a = amount as f32 * 0.01;
+            let drive = 1. + 24. * a * a;
+            // Speech at a normal level comes out about as loud as it went in.
+            let level = 0.35 / (0.35 * drive).tanh();
+            let wet = (a * 4.).min(1.);
+            v = v * (1. - wet) + (v * drive).tanh() * level * wet;
+        }
+        if let Some(amount) = p.radio {
+            let a = amount as f32 * 0.01;
+            for band in &mut self.radio {
+                v = band.run(v);
+            }
+            let drive = 1. + 3. * a;
+            v = v * (1. - a) + (v * drive).tanh() * 0.7 * a;
+        }
+        if p.tone() {
+            for band in &mut self.tone {
+                v = band.run(v);
+            }
+        }
         if let Some(amount) = p.echo {
             let duration = p.echo_duration.unwrap_or(50) as f32 * 0.01;
             let target_delay = ((0.08 + duration * 0.72) * self.rate)
@@ -418,8 +552,7 @@ mod tests {
             highpass: true,
             compress: None,
             pitch: 0,
-            echo: None,
-            echo_duration: None,
+            ..Default::default()
         };
         assert_eq!(Params::unpack(p.pack()), p);
         assert_eq!(Params::unpack([0; 4]), Params::default());
@@ -428,6 +561,16 @@ mod tests {
         assert_eq!(Params::unpack(pitched.pack()), pitched);
         let echoed = Params { gate: Some(12), echo: Some(80), compress: Some(35), ..Default::default() };
         assert_eq!(Params::unpack(echoed.pack()), echoed);
+        let full = Params {
+            denoise: Some(100), gate: Some(60), highpass: true, compress: Some(100), pitch: 12,
+            echo: Some(100), echo_duration: Some(100), bass: -12, mid: 5, treble: 12,
+            distortion: Some(100), radio: Some(99), metal: Some(1),
+        };
+        assert_eq!(Params::unpack(full.pack()), full);
+        // What an effect of version 4 reads from the same words.
+        let w = full.pack();
+        assert_eq!([w[1] & 0xff, w[1] >> 8 & 0xff, w[2] & 0xff, w[2] >> 8 & 0xff, w[3] & 0xff, w[3] >> 8 & 0xff],
+            [100, 100, 60, 100, 100, 140]);
         let mut c = Chain::new(48000);
         for x in [0.5, -0.25, 0.125] {
             assert_eq!(c.process(x), x);
@@ -468,6 +611,78 @@ mod tests {
             }
         }
         assert!(peak < 0.15, "{peak}");
+    }
+
+    /// Loudness of a sine after the effects, in dB against the input.
+    fn response(params: Params, freq: f32, level: f32) -> f32 {
+        let mut c = Chain::new(48000);
+        c.set(params);
+        let (mut input, mut output) = (0f32, 0f32);
+        for i in 0..48000 {
+            let x = level * (TAU * freq * i as f32 / 48000.).sin();
+            let y = c.process(x);
+            assert!(y.is_finite() && y.abs() < 8.);
+            if i > 24000 {
+                input += x * x;
+                output += y * y;
+            }
+        }
+        10. * (output / input).log10()
+    }
+
+    #[test]
+    fn tone_controls_move_only_their_band() {
+        for db in [-12, 12] {
+            let near = |params, freq, expected: f32, slack: f32| {
+                let got = response(params, freq, 0.1);
+                assert!((got - expected).abs() < slack, "{params:?} at {freq} Hz: {got} dB");
+            };
+            let bass = Params { bass: db, ..Default::default() };
+            near(bass, 50., db as f32, 1.);
+            near(bass, 4000., 0., 0.5);
+            let mid = Params { mid: db, ..Default::default() };
+            near(mid, 1100., db as f32, 0.5);
+            near(mid, 50., 0., 0.5);
+            let treble = Params { treble: db, ..Default::default() };
+            near(treble, 14000., db as f32, 1.);
+            near(treble, 200., 0., 0.5);
+        }
+    }
+
+    #[test]
+    fn radio_narrows_and_distortion_keeps_the_level() {
+        let radio = Params { radio: Some(100), ..Default::default() };
+        assert!(response(radio, 1200., 0.1) > -3.);
+        assert!(response(radio, 100., 0.1) < -30.);
+        assert!(response(radio, 10000., 0.1) < -20.);
+        for amount in [0, 10, 50, 100] {
+            let drive = Params { distortion: Some(amount), ..Default::default() };
+            let got = response(drive, 300., 0.35);
+            assert!(got.abs() < 4., "{amount}: {got} dB");
+        }
+        let mut c = Chain::new(48000);
+        c.set(Params { metal: Some(100), ..Default::default() });
+        let peak = (0..48000).map(|_| c.process(0.5).abs()).fold(0., f32::max);
+        assert!((0.6..0.75).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn moving_a_tone_control_does_not_click() {
+        let mut c = Chain::new(48000);
+        let (mut last, mut jump) = (0f32, 0f32);
+        for i in 0..48000 {
+            if i % 480 == 0 {
+                let db = (i / 480 % 25) - 12;
+                c.set(Params { bass: db, mid: 1, treble: -db, ..Default::default() });
+            }
+            let y = c.process(0.1 * (TAU * 200. * i as f32 / 48000.).sin());
+            // Returning from +12 to -12 dB at once is a jump no pointer makes.
+            if i > 480 && i % 12000 > 960 {
+                jump = jump.max((y - last).abs());
+            }
+            last = y;
+        }
+        assert!(jump < 0.06, "{jump}");
     }
 
     #[test]

@@ -1,10 +1,14 @@
 #![windows_subsystem = "windows"]
 
+mod autostart;
+mod avatar;
 mod bus;
+mod checks;
 mod clips;
 mod control;
 mod data;
 mod discord;
+mod edit;
 mod engine;
 mod hotkeys;
 mod icons;
@@ -13,6 +17,7 @@ mod market;
 mod mix;
 mod routing;
 mod theme;
+mod tray;
 mod ui;
 mod update;
 mod voice;
@@ -68,7 +73,7 @@ mod instance {
         Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
         System::Threading::CreateMutexW,
         UI::WindowsAndMessaging::{
-            FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+            FindWindowW, SetForegroundWindow,
         },
     };
     use windows::core::w;
@@ -93,9 +98,8 @@ mod instance {
                 return Some(instance);
             }
             if !startup && let Ok(hwnd) = FindWindowW(w!("Zed::Window"), w!("Fono")) {
-                if IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-                }
+                // The running Fono may be minimized or only in the notification area.
+                crate::tray::show(hwnd);
                 let _ = SetForegroundWindow(hwnd);
             }
             None

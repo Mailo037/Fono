@@ -61,6 +61,8 @@ struct Voice {
     id: usize,
     clip: Arc<Clip>,
     gain: f32,
+    /// Where `gain` glides to, so a moved slider does not click.
+    target: f32,
     position: f64,
 }
 
@@ -80,6 +82,8 @@ pub struct Controls {
     voice: [AtomicU32; 4],
     active: [AtomicUsize; VOICES],
     progress: [AtomicU32; VOICES],
+    /// Percent for each playing clip. The UI may change it at any time.
+    volume: [AtomicU32; VOICES],
     events: ArrayQueue<Event>,
     retired: ArrayQueue<Voice>,
 }
@@ -96,6 +100,7 @@ impl Controls {
             voice: settings.voice.params().pack().map(AtomicU32::new),
             active: std::array::from_fn(|_| 0.into()),
             progress: std::array::from_fn(|_| 0.into()),
+            volume: std::array::from_fn(|_| 0.into()),
             events: ArrayQueue::new(32),
             retired: ArrayQueue::new(64),
         })
@@ -141,12 +146,17 @@ impl Controls {
 
     pub fn play(&self, id: usize, clip: Arc<Clip>, gain: u32) {
         self.collect();
-        self.events.force_push(Event::Play(Voice {
-            id,
-            clip,
-            gain: gain.min(100) as f32 * 0.01,
-            position: 0.,
-        }));
+        let gain = gain.min(100) as f32 * 0.01;
+        self.events.force_push(Event::Play(Voice { id, clip, gain, target: gain, position: 0. }));
+    }
+
+    /// Changes the volume of a clip that is already playing.
+    pub fn set_volume(&self, id: usize, gain: u32) {
+        for (slot, volume) in self.active.iter().zip(&self.volume) {
+            if slot.load(Relaxed) == id {
+                volume.store(gain.min(100), Relaxed);
+            }
+        }
     }
 
     pub fn stop(&self) {
@@ -220,6 +230,7 @@ impl Mixer {
                 self.next = (i + 1) % VOICES;
                 self.remove(i);
                 self.controls.progress[i].store(0, Relaxed);
+                self.controls.volume[i].store((voice.gain * 100.).round() as u32, Relaxed);
                 self.controls.active[i].store(voice.id, Relaxed);
                 self.voices[i] = Some(voice);
             } else {
@@ -234,6 +245,11 @@ impl Mixer {
             }
         }
         let c = &self.controls;
+        for (voice, volume) in self.voices.iter_mut().zip(&c.volume) {
+            if let Some(voice) = voice {
+                voice.target = volume.load(Relaxed) as f32 * 0.01;
+            }
+        }
         self.mic = c.voice_gain() as f32 * 0.01;
         self.clips = c.clips.load(Relaxed) as f32 * 0.01;
         self.monitor = if c.listening.load(Relaxed) {
@@ -249,10 +265,13 @@ impl Mixer {
 
     fn next_clip(&mut self) -> f32 {
         let mut clips = 0.0;
+        // About 5 ms to most of the way.
+        let glide = 1. / (0.005 * self.rate as f32);
         for i in 0..VOICES {
             if let Some(voice) = &mut self.voices[i] {
                 if let Some(value) = voice.clip.read(voice.position) {
                     clips += value * voice.gain;
+                    voice.gain += (voice.target - voice.gain) * glide;
                     voice.position += voice.clip.rate as f64 / self.rate;
                 } else {
                     self.remove(i);
@@ -525,6 +544,36 @@ mod tests {
         advance(&mut mixer, 0.9);
         assert_eq!(mixer.sample(0.9).0, 0.);
         assert!(!c.busy());
+    }
+
+    #[test]
+    fn volume_changes_while_a_clip_plays() {
+        let (c, mut m) = setup();
+        let long = |x: f32| Arc::new(Clip { samples: vec![x; 48000].into_boxed_slice(), rate: 48000 });
+        c.play(1, long(0.5), 100);
+        c.play(2, long(0.25), 40);
+        m.begin();
+        advance(&mut m, 0.);
+        assert!((m.sample(0.).0 - 0.6).abs() < 1e-4);
+        c.set_volume(1, 20);
+        m.begin();
+        let (mut last, mut jump) = (m.sample(0.).0, 0f32);
+        for _ in 0..4800 {
+            let now = m.sample(0.).0;
+            jump = jump.max((now - last).abs());
+            last = now;
+        }
+        // Only the first clip got quieter, and without a click.
+        assert!((last - 0.2).abs() < 1e-3, "{last}");
+        assert!(jump < 0.01, "{jump}");
+        // Every start keeps its own volume, also in a slot used before.
+        c.stop();
+        c.play(3, long(0.5), 100);
+        m.begin();
+        for _ in 0..4800 {
+            last = m.sample(0.).0;
+        }
+        assert!((last - 0.5).abs() < 1e-3, "{last}");
     }
 
     #[test]

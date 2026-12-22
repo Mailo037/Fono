@@ -1,6 +1,10 @@
 use super::*;
 use gpui::WindowControlArea as Area;
 
+mod guide;
+mod settings;
+mod voice;
+
 fn row() -> Div {
     div().flex().items_center()
 }
@@ -46,6 +50,85 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 fn square(id: impl Into<ElementId>) -> Stateful<Div> {
     button(id).size(px(BUTTON)).px_0()
+}
+/// Follows a dragged level through the whole window. Listeners of an element
+/// miss the pointer as soon as a page or dialog lies above it.
+fn drag_events(studio: Entity<Studio>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let moved = studio.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && moved.read(cx).drag.is_some() {
+                    moved.update(cx, |s, cx| if e.pressed_button == Some(MouseButton::Left) {
+                        s.adjust(e.position, cx);
+                    } else {
+                        s.end_drag();
+                    });
+                }
+            });
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && e.button == MouseButton::Left && studio.read(cx).drag.is_some() {
+                    studio.update(cx, |s, _| s.end_drag());
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// What a control does, shown after a moment under the pointer.
+struct Tip {
+    text: SharedString,
+    keys: &'static str,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Tooltips are drawn apart from the window and inherit nothing.
+        fade("tip", div().pl(px(XXS)).pt(px(SMALL)).child(
+            row()
+                .max_w(px(TIP_WIDTH))
+                .gap(px(XS))
+                .px(px(XS))
+                .py(px(SMALL))
+                .rounded(px(RAD_SM))
+                .bg(rgb(pal().active))
+                .font_family(FONT)
+                .text_size(px(LABEL))
+                .line_height(relative(1.25))
+                .text_color(rgb(pal().text))
+                .child(div().min_w_0().child(self.text.clone()))
+                .when(!self.keys.is_empty(), |r| r.child(
+                    div().flex_none().font_family(MONO).text_size(px(TINY))
+                        .text_color(rgb(pal().soft)).child(self.keys))),
+        ))
+    }
+}
+
+fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    tip_with(text, "")
+}
+
+fn tip_with(text: impl Into<SharedString>, keys: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip { text: text.clone(), keys }).into()
+}
+
+/// The symbol or picture of a profile.
+fn profile_icon(mark: &Icon, side: f32, color: u32) -> AnyElement {
+    let symbol = |name: &str| SYMBOLS.iter().find(|(n, _)| *n == name).map_or(Glyph::Profile, |(_, glyph)| *glyph);
+    match mark {
+        Icon::Person => icon(Glyph::Profile, side, color).into_any_element(),
+        Icon::Symbol(name) => icon(symbol(name), side, color).into_any_element(),
+        Icon::Image(path) => img(path.clone())
+            .size(px(side))
+            .flex_none()
+            .rounded(px(SMALL))
+            .with_fallback(move || icon(Glyph::Profile, side, color).into_any_element())
+            .into_any_element(),
+    }
 }
 fn loading_spinner() -> impl IntoElement {
     icon(Glyph::Spinner, TITLE, pal().accent).with_animation(
@@ -172,28 +255,13 @@ fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
 impl Studio {
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let tabs = row()
-            .gap(px(2.))
+            .h_full()
             .child(self.tab(Tab::Board, Glyph::Board, "Soundboard", cx))
+            .child(self.tab(Tab::Voice, Glyph::Voice, t("Stimme", "Voice"), cx))
             .child(self.tab(Tab::Market, Glyph::Market, t("Marktplatz", "Market"), cx));
-        let panel_button = |id: &'static str, glyph, panel| {
-            let selected = self.panel == Some(panel);
-            center()
-                .id(id)
-                .w(px(CAPTION_BUTTON))
-                .h_full()
-                .cursor_pointer()
-                .when(selected, |v| v.bg(rgb(pal().tile)))
-                .hover(|v| v.bg(rgb(pal().hover)))
-                .child(icon(glyph, MD, if selected { pal().text } else { pal().light }))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.menu = None;
-                    s.editor = None;
-                    s.message = None;
-                    s.close_panel();
-                    s.panel = (!selected).then_some(panel);
-                    cx.notify();
-                }))
-        };
+        let profiles = self.profile_switch(window, cx);
+        // Help has its own button.
+        let settings = self.menu.is_some_and(|page| page != Page::Help);
         let control = |glyph, area, close| {
             center()
                 .w(px(CAPTION_BUTTON))
@@ -205,6 +273,8 @@ impl Studio {
         row()
             .h(px(HEADER))
             .flex_none()
+            // One surface with the settings navigation.
+            .when(self.menu.is_some() || self.guiding(), |v| v.bg(rgb(pal().field)))
             .child(
                 row()
                     .h_full()
@@ -217,31 +287,43 @@ impl Studio {
             )
             .child(tabs)
             .child(div().flex_1().min_w_0().h_full().window_control_area(Area::Drag))
-            .child(panel_button("help", Glyph::Help, Panel::Help))
-            .child(panel_button("info", Glyph::Info, Panel::Info))
+            .child(profiles)
             .child(
                 center()
-                    .id("theme")
+                    .id("help")
+                    .tooltip(tip(t("Hilfe", "Help")))
                     .w(px(CAPTION_BUTTON))
                     .h_full()
                     .cursor_pointer()
+                    .when(self.menu == Some(Page::Help), |v| v.bg(rgb(pal().tile)))
                     .hover(|v| v.bg(rgb(pal().hover)))
-                    .child(icon(if is_light() { Glyph::Moon } else { Glyph::Sun }, MD, pal().light))
-                    .on_click(cx.listener(|s, _, _, cx| s.set_light(!is_light(), cx))),
+                    .child(icon(Glyph::Help, MD, if self.menu == Some(Page::Help) { pal().text } else { pal().light }))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.menu == Some(Page::Help) {
+                            s.close_settings(cx);
+                        } else {
+                            s.editor = None;
+                            s.open_settings(Page::Help, cx);
+                        }
+                    })),
             )
             .child(
                 center()
-                    .id("language")
+                    .id("settings")
+                    .tooltip(tip(t("Einstellungen", "Settings")))
                     .w(px(CAPTION_BUTTON))
                     .h_full()
                     .cursor_pointer()
+                    .when(settings, |v| v.bg(rgb(pal().tile)))
                     .hover(|v| v.bg(rgb(pal().hover)))
-                    .text_size(px(TINY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal().soft))
-                    .child(if crate::lang::english() { "EN" } else { "DE" })
+                    .child(icon(Glyph::Gear, MD, if settings { pal().text } else { pal().light }))
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.set_english(!crate::lang::english(), cx);
+                        if s.menu.is_some() {
+                            s.close_settings(cx);
+                        } else {
+                            s.editor = None;
+                            s.open_settings(Page::Mic, cx);
+                        }
                     })),
             )
             .child(control(Glyph::Min, Area::Min, false))
@@ -257,8 +339,176 @@ impl Studio {
             .child(control(Glyph::Close, Area::Close, true))
     }
 
+    /// The profile in use. Arrows step through, the name opens the list.
+    fn profile_switch(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let open = self.popup.as_ref().is_some_and(|p| matches!(p.target, Target::Profiles));
+        // In a small window the bar needs its room to be dragged.
+        let arrows = self.settings.profiles.len() > 1 && window.viewport_size().width >= px(960.);
+        let arrow = |id: &'static str, glyph, back: bool| {
+            center()
+                .id(id)
+                .w(px(LG))
+                .h_full()
+                .cursor_pointer()
+                .hover(|v| v.bg(rgb(pal().hover)))
+                .child(icon(glyph, TITLE, pal().soft))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.finish_naming(true);
+                    s.cycle_profile(back, cx);
+                }))
+        };
+        let profile = &self.settings.profiles[self.settings.profile];
+        let name = profile.title().to_owned();
+        let mark = profile_icon(&profile.icon, MD, pal().light);
+        row()
+            .h_full()
+            .flex_none()
+            .when(arrows, |r| r.child(arrow("profile-back", Glyph::Back, true)
+                .tooltip(tip_with(t("Vorheriges Profil", "Previous profile"), t("Strg+Umschalt+Tab", "Ctrl+Shift+Tab")))))
+            .child(
+                button("profile-menu")
+                    .tooltip(tip(t("Profil wechseln", "Switch profile")))
+                    .h_full()
+                    .rounded_none()
+                    .text_size(px(BODY))
+                    .text_color(rgb(pal().text))
+                    .when(open, |b| b.bg(rgb(pal().tile)))
+                    .child(mark)
+                    .child(div().max_w(px(PROFILE_WIDTH)).truncate().child(name))
+                    .child(icon(Glyph::Down, SM, pal().soft))
+                    .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
+                        s.finish_naming(true);
+                        s.message = None;
+                        // Unlike the other menus it leaves an open settings page alone.
+                        s.popup = Some(Popup {
+                            at: point(e.position().x - px(MASTER), px(HEADER)),
+                            target: Target::Profiles,
+                        });
+                        cx.notify();
+                    })),
+            )
+            .when(arrows, |r| r.child(arrow("profile-next", Glyph::Next, false)
+                .tooltip(tip_with(t("Nächstes Profil", "Next profile"), t("Strg+Tab", "Ctrl+Tab")))))
+    }
+
+    /// The text of the field in use, with caret and selection.
+    fn text_area(&self, hint: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
+        let (entity, focus) = (cx.entity(), self.focus.clone());
+        let (caret, shift) = (self.caret(), self.text_shift.clone());
+        let empty = self.typing().is_empty();
+        let text: SharedString = if empty { hint.into() } else { self.typing().to_owned().into() };
+        let area = canvas(
+            move |bounds, window, _| {
+                let style = window.text_style();
+                let run = TextRun {
+                    len: text.len(),
+                    font: style.font(),
+                    color: if empty { rgb(pal().soft).into() } else { style.color },
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let size = style.font_size.to_pixels(window.rem_size());
+                let line = window.text_system().shape_line(text, size, &[run], None);
+                let x = |at: usize| if empty { 0. } else { f32::from(line.x_for_index(at)) };
+                // Scroll just as far as the caret needs.
+                let room = (f32::from(bounds.size.width) - 2.).max(0.);
+                let most = if empty { 0. } else { (f32::from(line.width) - room).max(0.) };
+                let at = x(caret.at);
+                let offset = shift.get().min(at).max(at - room).clamp(0., most);
+                shift.set(offset);
+                let marks = (x(caret.range().start) - offset, x(caret.range().end) - offset, at - offset);
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                (line, offset, marks, hitbox)
+            },
+            move |bounds, (line, offset, (start, end, at), hitbox), window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
+                let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let height = f32::from(bounds.size.height);
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    if end > start {
+                        window.paint_quad(fill(
+                            Bounds::new(point(px(left + start), px(top)), size(px(end - start), px(height))),
+                            rgba(pal().accent << 8 | 0x50),
+                        ));
+                    }
+                    line.paint(point(px(left - offset), bounds.origin.y), bounds.size.height, TextAlign::Left, None, window, cx).ok();
+                    strip(window, left + at, top + 1., 1.5, height - 2., 0., pal().accent);
+                });
+                let index = move |x: Pixels| line.closest_index_for_x(x - px(left - offset));
+                let (down, moved) = (entity.clone(), entity.clone());
+                let find = index.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && hitbox.is_hovered(window) {
+                        down.update(cx, |s, cx| {
+                            s.selecting = e.click_count == 1;
+                            s.point_at(find(e.position.x), e.click_count, e.modifiers.shift, cx);
+                        });
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && moved.read(cx).selecting {
+                        moved.update(cx, |s, cx| if e.pressed_button == Some(MouseButton::Left) {
+                            s.point_at(index(e.position.x), 1, true, cx);
+                        } else {
+                            s.selecting = false;
+                        });
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && entity.read(cx).selecting {
+                        entity.update(cx, |s, _| s.selecting = false);
+                    }
+                });
+            },
+        );
+        div().relative().flex_1().min_w_0().h(px(MD + 2.)).cursor_text()
+            .child(area.absolute().size_full())
+    }
+
+    /// The number of a level. A click lets the user type another one.
+    fn value(&self, gain: Gain, desk: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let what = Named::Level(gain, desk);
+        let (_, now) = self.level(gain);
+        let field = row()
+            .id(SharedString::from(format!("value-{gain:?}-{desk}")))
+            .relative()
+            .h(px(MD + 2.))
+            .px(px(SMALL))
+            .rounded(px(SMALL))
+            .whitespace_nowrap()
+            .cursor_text();
+        if self.field() == Some(Field::Name(what)) {
+            field
+                .w(px(PERCENT))
+                .bg(rgb(pal().base))
+                .text_color(rgb(pal().text))
+                .child(self.text_area(now, cx))
+                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                    s.finish_naming(true);
+                    cx.notify();
+                }))
+        } else {
+            field
+                .tooltip(tip(t("Klicken und Wert eintippen", "Click to type a value")))
+                .hover(|v| v.bg(rgb(pal().hover)).text_color(rgb(pal().text)))
+                .child(now)
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    cx.stop_propagation();
+                    s.finish_naming(true);
+                    window.focus(&s.focus, cx);
+                    let text = s.typed_level(gain);
+                    s.start_typing(what, text);
+                    cx.notify();
+                }))
+        }
+    }
+
     fn slider(&self, gain: Gain, cx: &mut Context<Self>) -> Div {
-        let (fraction, text) = self.level(gain);
+        let (fraction, _) = self.level(gain);
+        // Levels with a neutral middle fill from there.
+        let from = if gain.signed(&mut self.settings.voice.clone()).is_some() { 0.5 } else { 0. };
         let bounds = Rc::new(Cell::new((0., 1.)));
         let layout = bounds.clone();
         let track = canvas(
@@ -271,8 +521,17 @@ impl Studio {
             move |rect, (x, width), w, _| {
                 let y = f32::from(rect.origin.y) + SM;
                 strip(w, x, y - TRACK_HEIGHT / 2., width, TRACK_HEIGHT, TRACK_HEIGHT / 2., pal().track);
-                if fraction > 0. {
-                    strip(w, x, y - TRACK_HEIGHT / 2., fraction * width, TRACK_HEIGHT, TRACK_HEIGHT / 2., pal().light);
+                if fraction != from {
+                    strip(w, x + from.min(fraction) * width, y - TRACK_HEIGHT / 2., (fraction - from).abs() * width, TRACK_HEIGHT, TRACK_HEIGHT / 2., pal().fill);
+                }
+                if matches!(gain, Gain::Hue) {
+                    // The track itself shows what there is to choose.
+                    let steps = 48;
+                    let part = width / steps as f32;
+                    for i in 0..steps {
+                        let hue = 360. * i as f32 / steps as f32;
+                        strip(w, x + i as f32 * part, y - TRACK_HEIGHT, part + 0.5, 2. * TRACK_HEIGHT, 0., oklch(0.72, 0.14, hue));
+                    }
                 }
                 let r = SLIDER_KNOB / 2.;
                 strip(w, x + fraction * width - r, y - r, SLIDER_KNOB, SLIDER_KNOB, r, pal().text);
@@ -299,18 +558,31 @@ impl Studio {
                     ),
             )
             .child(
-                label(text)
+                row()
                     .w(px(PERCENT))
-                    .text_right()
-                    .text_color(rgb(pal().light)),
+                    .flex_none()
+                    .justify_end()
+                    .text_size(px(LABEL))
+                    .text_color(rgb(pal().light))
+                    // The number itself ends where it always did.
+                    .child(self.value(gain, false, cx).mr(px(-SMALL))),
             )
     }
 
-    fn select(&self, which: Choice, text: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The full name, which rarely fits on the desk, and what a click does.
+    fn device_tip(which: Page, text: &str) -> String {
+        format!("{text} · {}", match which {
+            Page::Mic => t("Mikrofon wählen", "Choose microphone"),
+            Page::Phones => t("Kopfhörer wählen", "Choose headphones"),
+            _ => t("Mix-Ausgang wählen", "Choose mix output"),
+        })
+    }
+
+    fn select(&self, which: Page, text: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let id = match which {
-            Choice::Mic => "mic",
-            Choice::Phones => "phones",
-            Choice::Cable => "cable",
+            Page::Mic => "mic",
+            Page::Phones => "phones",
+            _ => "cable",
         };
         row()
             .id(id)
@@ -324,28 +596,39 @@ impl Studio {
             .rounded(px(RAD))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(pal().hover)))
+            .tooltip(tip(Self::device_tip(which, text)))
             .child(div().truncate().child(text.to_owned()))
             .child(icon(Glyph::Down, TITLE, pal().soft))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.stop_test();
-                s.menu = Some(which);
-                s.message = None;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |s, _, _, cx| s.open_settings(which, cx)))
     }
 
     /// Level of a control as a fraction of its range, and the text shown next to it.
-    fn level(&self, gain: Gain) -> (f32, String) {
+    pub(super) fn level(&self, gain: Gain) -> (f32, String) {
         let voice = &self.settings.voice;
+        if let Some((value, range)) = gain.signed(&mut voice.clone()) {
+            let unit = if matches!(gain, Gain::Pitch) { "st" } else { "dB" };
+            return ((*value + range) as f32 / (2 * range) as f32,
+                if *value == 0 { format!("0 {unit}") } else { format!("{value:+} {unit}") });
+        }
         let (level, max) = match gain {
+            Gain::Pitch | Gain::Bass | Gain::Mid | Gain::Treble => unreachable!(),
+            Gain::Hue => {
+                let hue = match self.settings.look.accent {
+                    Accent::Hue(hue) => hue,
+                    Accent::Hex(color) => hue_of(color) as u16,
+                    Accent::Neutral => return (0., "–".into()),
+                };
+                return (hue as f32 / 359., format!("{hue}°"));
+            }
+            Gain::Distortion => (voice.distortion_level, 100),
+            Gain::Radio => (voice.radio_level, 100),
+            Gain::Metal => (voice.metal_level, 100),
             Gain::Mic => (self.settings.mic_gain, crate::bus::MAX_GAIN),
             Gain::Monitor => (self.settings.monitor_gain, 100),
             Gain::Board => (self.settings.clip_gain, 100),
             Gain::Denoise => (voice.denoise_level, 100),
             Gain::Gate => (voice.gate_level, crate::voice::GATE_RANGE),
             Gain::Compress => (voice.compress_level, 100),
-            Gain::Pitch => ((voice.pitch - crate::voice::PITCH_MIN) as u32,
-                (crate::voice::PITCH_MAX - crate::voice::PITCH_MIN) as u32),
             Gain::Echo => (voice.echo_level, 100),
             Gain::Clip(id) => (self.pads.iter().find(|pad| pad.id == id)
                 .and_then(|pad| self.settings.clip_volumes.get(&pad.identity()).copied())
@@ -354,7 +637,6 @@ impl Studio {
         };
         let text = match gain {
             Gain::Gate => format!("{} dB", crate::voice::gate_db(level)),
-            Gain::Pitch => format!("{} st", voice.pitch),
             _ => format!("{level} %"),
         };
         (level as f32 / max as f32, text)
@@ -380,7 +662,7 @@ impl Studio {
                 strip(w, x - half, top, FADER_WIDTH, height, half, p.track);
                 let y = top + (1. - fraction) * height;
                 if fraction > 0. {
-                    strip(w, x - half, y, FADER_WIDTH, top + height - y, half, p.light);
+                    strip(w, x - half, y, FADER_WIDTH, top + height - y, half, p.fill);
                 }
                 strip(w, x - cap_width / 2., y - cap_height / 2., cap_width, cap_height, cap_height / 2., p.text);
             },
@@ -404,11 +686,11 @@ impl Studio {
     }
 
     /// Small device picker at the top of a channel strip.
-    fn device(&self, which: Choice, text: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn device(&self, which: Page, text: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = match which {
-            Choice::Mic => "strip-mic",
-            Choice::Phones => "strip-phones",
-            Choice::Cable => "strip-cable",
+            Page::Mic => "strip-mic",
+            Page::Phones => "strip-phones",
+            _ => "strip-cable",
         };
         center()
             .id(id)
@@ -421,13 +703,9 @@ impl Studio {
             .hover(|s| s.bg(rgb(pal().hover)))
             .text_size(px(TINY))
             .text_color(rgb(pal().soft))
+            .tooltip(tip(Self::device_tip(which, text)))
             .child(div().min_w_0().truncate().child(text.to_owned()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.stop_test();
-                s.menu = Some(which);
-                s.message = None;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |s, _, _, cx| s.open_settings(which, cx)))
     }
 
     fn channel(
@@ -440,7 +718,6 @@ impl Studio {
         foot: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (_, text) = self.level(gain);
         col()
             .on_mouse_down(MouseButton::Right, cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                 s.open_popup(e.position, Target::Strip(strip), cx);
@@ -470,7 +747,7 @@ impl Studio {
                     .font_family(MONO)
                     .text_size(px(TINY))
                     .text_color(rgb(pal().soft))
-                    .child(text),
+                    .child(self.value(gain, true, cx)),
             )
             .child(foot)
     }
@@ -504,9 +781,10 @@ impl Studio {
                 Strip::Mic,
                 if self.muted { Glyph::Mute } else { Glyph::Mic },
                 t("Mikro", "Mic"),
-                self.device(Choice::Mic, mic.map(|d| d.short()).unwrap_or(t("Auswählen", "Choose")), cx),
+                self.device(Page::Mic, mic.map(|d| d.short()).unwrap_or(t("Auswählen", "Choose")), cx),
                 Gain::Mic,
                 foot("mute", if self.muted { Glyph::Mute } else { Glyph::Mic }, !self.muted)
+                    .tooltip(tip(if self.muted { t("Stumm aus", "Unmute") } else { t("Mikrofon stummschalten", "Mute microphone") }))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.set_mute(!s.muted);
                         cx.notify();
@@ -519,6 +797,7 @@ impl Studio {
                 "Clips",
                 center()
                     .id("playback-settings")
+                    .tooltip(tip(t("Abspielverhalten", "Playback behavior")))
                     .w_full()
                     .h(px(BUTTON))
                     .rounded(px(RAD_SM))
@@ -528,12 +807,9 @@ impl Studio {
                     .text_size(px(TINY))
                     .text_color(rgb(pal().soft))
                     .child(t("Abspielen", "Playback"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.panel = Some(Panel::Playback);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|s, _, _, cx| s.open_settings(Page::Sounds, cx))),
                 Gain::Board,
-                foot("stop", Glyph::Stop, false).on_click(cx.listener(|s, _, _, cx| {
+                foot("stop", Glyph::Stop, false).tooltip(tip_with(t("Alle Clips stoppen", "Stop all clips"), "Esc")).on_click(cx.listener(|s, _, _, cx| {
                     s.stop_clips();
                     cx.notify();
                 })),
@@ -543,9 +819,14 @@ impl Studio {
                 Strip::Monitor,
                 Glyph::Headphones,
                 t("Mithören", "Monitor"),
-                self.device(Choice::Phones, phones.map(|d| d.short()).unwrap_or(t("Auswählen", "Choose")), cx),
+                self.device(Page::Phones, phones.map(|d| d.short()).unwrap_or(t("Auswählen", "Choose")), cx),
                 Gain::Monitor,
-                foot("monitor", Glyph::Headphones, self.monitor || self.waiting.monitor).on_click(cx.listener(|s, _, _, cx| {
+                foot("monitor", Glyph::Headphones, self.monitor || self.waiting.monitor)
+                    .tooltip(tip(if self.monitor || self.waiting.monitor {
+                        t("Mithören aus", "Turn off monitor")
+                    } else {
+                        t("Mithören an: Du hörst dich selbst", "Turn on monitor: hear yourself")
+                    })).on_click(cx.listener(|s, _, _, cx| {
                     s.set_monitor(!s.monitor && !s.waiting.monitor, cx);
                     cx.notify();
                 })),
@@ -578,7 +859,7 @@ impl Studio {
             Some(_) => t("Nur Kopfhörer", "Headphones only"),
             None => t("Aus", "Off"),
         };
-        let waiting = !self.settings.direct && self.settings.auto_discord && self.engine.is_none();
+        let waiting = self.follows_discord() && self.engine.is_none();
         let mix = center()
             .id("send")
             .w_full()
@@ -635,11 +916,15 @@ impl Studio {
                     ),
             )
             .child(row().w_full().child(self.select(
-                Choice::Cable,
+                Page::Mix,
                 if self.settings.direct {
                     mic.map(|d| d.short()).unwrap_or(t("Wie Mikrofon", "Same as mic"))
                 } else {
-                    route.map(|r| r.capture_name()).unwrap_or(t("Kabel fehlt", "Cable missing"))
+                    route.map(|r| r.name()).unwrap_or(if self.cable_chosen() {
+                        t("Kabel fehlt", "Cable missing")
+                    } else {
+                        t("Ausgang fehlt", "Output missing")
+                    })
                 },
                 cx,
             )))
@@ -748,6 +1033,15 @@ impl Studio {
             .child(
                 div()
                     .id(id)
+                    .tooltip(tip(match id {
+                        "fx-denoise" => t("Dämpft Lüfter und Tippen", "Dampens fans and typing"),
+                        "fx-pitch" => t("Stimme tiefer oder höher", "Deeper or higher voice"),
+                        "fx-gate" => t("Schließt, wenn du nicht sprichst", "Closes while you are not talking"),
+                        "fx-echo" => t("Wie in einem großen Raum", "Like in a large room"),
+                        "fx-echo-duration" => t("Abstand der Wiederholungen", "Time between repeats"),
+                        "fx-comp" => t("Gleicht Leises und Lautes an", "Evens out quiet and loud parts"),
+                        _ => t("Senkt tiefes Brummen", "Reduces low hum"),
+                    }))
                     .size(px(KNOB))
                     .flex_none()
                     .when(gain.is_some(), |v| v.cursor_pointer())
@@ -769,6 +1063,7 @@ impl Studio {
             .child(
                 col()
                     .id((id, 1usize))
+                    .tooltip(tip(if on { t("Ausschalten", "Turn off") } else { t("Einschalten", "Turn on") }))
                     .items_center()
                     .max_w_full()
                     .px(px(SMALL))
@@ -782,7 +1077,11 @@ impl Studio {
                             .text_color(rgb(if on { pal().text } else { pal().soft }))
                             .child(name),
                     )
-                    .child(div().whitespace_nowrap().font_family(MONO).text_size(px(TINY)).text_color(rgb(pal().soft)).child(text))
+                    .child(div().whitespace_nowrap().font_family(MONO).text_size(px(TINY)).text_color(rgb(pal().soft))
+                        .map(|v| match gain {
+                            Some(gain) => v.child(self.value(gain, true, cx)),
+                            None => v.child(row().h(px(MD + 2.)).child(text)),
+                        }))
                     .on_click(cx.listener(move |s, _, _, cx| s.toggle_effect(flip, cx))),
             )
     }
@@ -814,19 +1113,19 @@ impl Studio {
                     .child(
                         row()
                             .gap(px(SMALL))
-                            .child(preset("voice-natural", Glyph::Natural)
-                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(0, false, false, false, cx))))
-                            .child(preset("voice-deep", Glyph::Deep)
-                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(-5, true, true, true, cx))))
-                            .child(preset("voice-high", Glyph::High)
-                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(5, true, true, true, cx)))),
+                            .child(preset("voice-natural", Glyph::Natural).tooltip(tip(t("Natürlich", "Natural")))
+                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(Preset::Natural, cx))))
+                            .child(preset("voice-deep", Glyph::Deep).tooltip(tip(t("Tief", "Deep")))
+                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(Preset::Deep, cx))))
+                            .child(preset("voice-high", Glyph::High).tooltip(tip(t("Hoch", "High")))
+                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(Preset::High, cx)))),
                     )
                     .child(
                         row()
                             .gap(px(SMALL))
-                            .child(preset("voice-robot", Glyph::Robot)
-                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(7, false, false, true, cx))))
-                            .child(preset("voice-reset", Glyph::Reload)
+                            .child(preset("voice-robot", Glyph::Robot).tooltip(tip(t("Roboter", "Robot")))
+                                .on_click(cx.listener(|s, _, _, cx| s.voice_preset(Preset::Robot, cx))))
+                            .child(preset("voice-reset", Glyph::Reload).tooltip(tip(t("Zurück zur Stimme davor", "Back to the voice before")))
                                 .on_click(cx.listener(|s, _, _, cx| s.reset_voice_preset(cx)))),
                     ),
             )
@@ -846,7 +1145,7 @@ impl Studio {
     /// One row of a right-click menu. The menu closes before the action runs.
     fn entry(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
         glyph: Glyph,
         text: impl Into<SharedString>,
         danger: bool,
@@ -854,6 +1153,18 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let color = if danger { pal().danger } else { pal().light };
+        self.entry_with(id, icon(glyph, MD, color).into_any_element(), text, danger, action, cx)
+    }
+
+    fn entry_with(
+        &self,
+        id: impl Into<ElementId>,
+        mark: AnyElement,
+        text: impl Into<SharedString>,
+        danger: bool,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         row()
             .id(id)
             .h(px(ROW + SMALL))
@@ -864,7 +1175,7 @@ impl Studio {
             .text_color(rgb(if danger { pal().danger } else { pal().text }))
             .hover(|v| v.bg(rgb(pal().active)))
             .active(|v| v.opacity(0.75))
-            .child(icon(glyph, MD, color))
+            .child(mark)
             .child(div().flex_1().min_w_0().truncate().child(text.into()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.popup = None;
@@ -874,7 +1185,7 @@ impl Studio {
     }
 
     fn popup_entries(&self, target: &Target, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let gap = || div().h(px(SMALL)).into_any_element();
+        let line = || div().h(px(1.)).flex_none().mx(px(XS)).my(px(2.)).bg(rgb(pal().track)).into_any_element();
         let mut items = Vec::new();
         match target.clone() {
             Target::Pad(id) => {
@@ -890,11 +1201,11 @@ impl Studio {
                         None => t("Tastenkürzel festlegen", "Set keyboard shortcut").to_string(),
                     }, false,
                     move |s, cx| s.open_clip(id, ClipAction::Record(None), cx), cx).into_any_element());
-                items.push(self.entry("pop-volume", Glyph::Speaker, t("Lautstärke …", "Volume …"), false,
-                    move |s, cx| s.open_clip(id, ClipAction::Options, cx), cx).into_any_element());
-                items.push(self.entry("pop-volume-reset", Glyph::Reload, t("Lautstärke zurücksetzen", "Reset volume"), false,
-                    move |s, cx| s.reset_level(Gain::Clip(id), cx), cx).into_any_element());
-                items.push(gap());
+                items.push(row().h(px(ROW + SMALL)).px(px(XS)).gap(px(XS))
+                    .child(icon(Glyph::Speaker, MD, pal().light))
+                    .child(self.slider(Gain::Clip(id), cx).flex_1().min_w_0())
+                    .into_any_element());
+                items.push(line());
                 items.push(self.entry("pop-remove", Glyph::Remove, t("Vom Soundboard entfernen", "Remove from soundboard"), false,
                     move |s, cx| s.open_clip(id, ClipAction::Remove, cx), cx).into_any_element());
                 if pad.deletable() {
@@ -914,14 +1225,12 @@ impl Studio {
                     false, move |s, cx| s.add_sound(add.clone(), cx), cx).into_any_element());
             }
             Target::Strip(strip) => {
-                let choose = |which: Choice| move |s: &mut Self, _: &mut Context<Self>| {
-                    s.stop_test();
-                    s.menu = Some(which);
-                };
+                let choose = |which: Page| move |s: &mut Self, cx: &mut Context<Self>| s.open_settings(which, cx);
                 match strip {
                     Strip::Mic => {
                         items.push(self.entry("pop-device", Glyph::Mic, t("Mikrofon wählen", "Choose microphone"), false,
-                            choose(Choice::Mic), cx).into_any_element());
+                            choose(Page::Mic), cx).into_any_element());
+                        items.push(line());
                         items.push(self.entry("pop-mute", if self.muted { Glyph::Mic } else { Glyph::Mute },
                             if self.muted { t("Stumm aus", "Unmute") } else { t("Stummschalten", "Mute") }, false,
                             |s, _| s.set_mute(!s.muted), cx).into_any_element());
@@ -930,7 +1239,8 @@ impl Studio {
                     }
                     Strip::Clips => {
                         items.push(self.entry("pop-playback", Glyph::Sliders, t("Abspielverhalten", "Playback behavior"), false,
-                            |s, _| s.panel = Some(Panel::Playback), cx).into_any_element());
+                            |s, cx| s.open_settings(Page::Sounds, cx), cx).into_any_element());
+                        items.push(line());
                         items.push(self.entry("pop-stop", Glyph::Stop, t("Alle stoppen", "Stop all"), false,
                             |s, _| s.stop_clips(), cx).into_any_element());
                         items.push(self.entry("pop-reset", Glyph::Reload, t("Pegel zurücksetzen", "Reset level"), false,
@@ -938,7 +1248,8 @@ impl Studio {
                     }
                     Strip::Monitor => {
                         items.push(self.entry("pop-device", Glyph::Headphones, t("Kopfhörer wählen", "Choose headphones"), false,
-                            choose(Choice::Phones), cx).into_any_element());
+                            choose(Page::Phones), cx).into_any_element());
+                        items.push(line());
                         items.push(self.entry("pop-monitor", Glyph::Headphones,
                             if self.monitor || self.waiting.monitor { t("Mithören aus", "Turn off monitor") } else { t("Mithören an", "Turn on monitor") }, false,
                             |s, cx| s.set_monitor(!s.monitor && !s.waiting.monitor, cx), cx).into_any_element());
@@ -948,7 +1259,8 @@ impl Studio {
                     Strip::Output => {
                         let live = self.live() || self.waiting.mix;
                         items.push(self.entry("pop-route", Glyph::Cable, t("Weg zu Discord wählen", "Choose route to Discord"), false,
-                            choose(Choice::Cable), cx).into_any_element());
+                            choose(Page::Mix), cx).into_any_element());
+                        items.push(line());
                         items.push(self.entry("pop-mix", if live { Glyph::Stop } else { Glyph::Power },
                             if live { t("Mix stoppen", "Stop mix") } else { t("Mix starten", "Start mix") }, false,
                             |s, cx| {
@@ -960,6 +1272,45 @@ impl Studio {
                             }, cx).into_any_element());
                     }
                 }
+            }
+            Target::Profiles => {
+                for (i, profile) in self.settings.profiles.iter().enumerate() {
+                    let on = i == self.settings.profile;
+                    items.push(self.entry_with(("pop-profile", i),
+                        profile_icon(&profile.icon, MD, if on { pal().accent } else { pal().light }),
+                        profile.title().to_owned(), false, move |s, cx| s.switch_profile(i, cx), cx)
+                        .when(on, |v| v.font_weight(FontWeight::SEMIBOLD)
+                            .child(icon(Glyph::Check, TITLE, pal().accent))).into_any_element());
+                }
+                items.push(line());
+                if self.settings.profiles.len() < MAX_PROFILES {
+                    items.push(self.entry("pop-new", Glyph::Plus, t("Neues Profil", "New profile"), false,
+                        |s, cx| s.add_profile(None, cx), cx).into_any_element());
+                }
+                items.push(self.entry("pop-manage", Glyph::Gear, t("Profile verwalten", "Manage profiles"), false,
+                    |s, cx| s.open_settings(Page::Profiles, cx), cx).into_any_element());
+            }
+            Target::Voice(i) => {
+                items.push(self.entry("pop-voice-name", Glyph::Edit, t("Name und Icon ändern", "Change name and icon"), false,
+                    move |s, _| if let Some(saved) = s.settings.voices.get(i) {
+                        let name = saved.name.clone();
+                        s.start_typing(Named::Voice(i), name);
+                    }, cx).into_any_element());
+                items.push(self.entry("pop-voice-update", Glyph::Download, t("Mit jetzigem Klang ersetzen", "Replace with current sound"), false,
+                    move |s, _| {
+                        let voice = s.settings.voice;
+                        if let Some(saved) = s.settings.voices.get_mut(i) {
+                            saved.voice = voice;
+                            s.save();
+                        }
+                    }, cx).into_any_element());
+                items.push(line());
+                items.push(self.entry("pop-voice-delete", Glyph::Trash, t("Stimme löschen", "Delete voice"), true,
+                    move |s, _| s.dropping = Some(Named::Voice(i)), cx).into_any_element());
+            }
+            Target::Level(gain) => {
+                items.push(self.entry("pop-reset", Glyph::Reload, t("Standardwert", "Default value"), false,
+                    move |s, cx| s.reset_level(gain, cx), cx).into_any_element());
             }
             Target::Knob { gain, on, flip } => {
                 items.push(self.entry("pop-effect", Glyph::Power,
@@ -1019,6 +1370,7 @@ impl Studio {
         let market = self.tab == Tab::Market;
         let tiles = if market { self.settings.market_tiles } else { self.settings.board_tiles };
         square("layout")
+            .tooltip(tip(if tiles { t("Als Liste zeigen", "Show as list") } else { t("Als Kacheln zeigen", "Show as tiles") }))
             .child(icon(if tiles { Glyph::List } else { Glyph::Board }, MD, pal().light))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if market {
@@ -1056,6 +1408,7 @@ impl Studio {
                 }
             });
         let options = square(("options", id))
+            .tooltip(tip(t("Mehr", "More")))
             .rounded(px(RAD_SM))
             .text_color(rgb(pal().soft))
             .child("•••")
@@ -1071,6 +1424,13 @@ impl Studio {
                 .truncate()
                 .child(key.label())
         });
+        // Only the name itself, so the tip does not get in the way of playing.
+        let name = |limit: usize| {
+            let title = pad.title().to_string();
+            div().id(("pad-name", id)).truncate()
+                .when(title.chars().count() > limit, |v| v.tooltip(tip(title.clone())))
+                .child(title)
+        };
         let base = div()
             .id(("pad", id))
             .relative()
@@ -1096,11 +1456,9 @@ impl Studio {
                         .min_w_0()
                         .pr(px(XXS))
                         .child(
-                            div()
-                                .truncate()
+                            name(12)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(TITLE))
-                                .child(pad.title().to_string()),
+                                .text_size(px(TITLE)),
                         )
                         .children(shortcut),
                 )
@@ -1115,7 +1473,7 @@ impl Studio {
                     col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().child(pad.title().to_string()))
+                        .child(name(40))
                         .children(shortcut),
                 )
                 .when(active, |v| v.child(icon(Glyph::Stop, BODY, pal().accent)))
@@ -1131,12 +1489,16 @@ impl Studio {
     }
 
     fn tab(&self, which: Tab, glyph: Glyph, text: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let on = self.tab == which;
+        let on = self.tab == which && self.menu.is_none() && !self.guiding();
         button(match which {
             Tab::Board => "tab-board",
+            Tab::Voice => "tab-voice",
             Tab::Market => "tab-market",
         })
-        .h(px(BUTTON))
+        // Same shape as the other title bar buttons.
+        .h_full()
+        .px(px(SM))
+        .rounded_none()
         .text_size(px(BODY))
         .when(on, |b| {
             b.bg(rgb(pal().tile))
@@ -1146,6 +1508,10 @@ impl Studio {
         .child(icon(glyph, MD, if on { pal().text } else { pal().soft }))
         .child(text)
         .on_click(cx.listener(move |s, _, _, cx| {
+            s.finish_naming(true);
+            s.dropping = None;
+            s.menu = None;
+            s.close_panel();
             if which != Tab::Market {
                 s.market.preview = None;
             }
@@ -1158,21 +1524,10 @@ impl Studio {
         }))
     }
 
-    fn market_view(&self, cx: &mut Context<Self>) -> Div {
-        let m = &self.market;
-        let caret = || div().flex_none().w(px(1.5)).h(px(MD)).bg(rgb(pal().accent));
-        let entity = cx.entity();
-        let focus = self.focus.clone();
-        let input = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, cx| {
-                window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-            },
-        )
-        .absolute()
-        .size_full();
-        let field = row()
-            .id("search")
+    fn search_field(&self, id: &'static str, field: Field, hint: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let query = self.text(field);
+        row()
+            .id(id)
             .relative()
             .flex_1()
             .min_w_0()
@@ -1181,34 +1536,34 @@ impl Studio {
             .pl(px(XS))
             .pr(px(SMALL))
             .rounded(px(RAD))
-            .bg(rgb(pal().tile))
-            .child(input)
+            .cursor_text()
+            .child(icon(Glyph::Search, MD, pal().soft))
+            .child(if self.field() == Some(field) {
+                self.text_area(hint, cx)
+            } else {
+                div().flex_1().min_w_0().truncate()
+                    .when(query.is_empty(), |v| v.text_color(rgb(pal().soft)))
+                    .child(if query.is_empty() { hint.to_owned() } else { query.to_owned() })
+            })
             .on_click(cx.listener(|s, _, window, cx| {
                 window.focus(&s.focus, cx);
+                if s.menu.is_some() {
+                    s.settings_searching = true;
+                } else {
+                    s.searching = s.tab == Tab::Board;
+                }
+                cx.notify();
             }))
-            .child(icon(Glyph::Search, MD, pal().soft))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .map(|r| {
-                        if m.query.is_empty() {
-                            r.child(caret()).child(
-                                div()
-                                    .ml(px(SMALL))
-                                    .truncate()
-                                    .text_color(rgb(pal().soft))
-                                    .child(t("Suchen …", "Search …")),
-                            )
-                        } else {
-                            r.child(div().truncate().child(m.query.clone())).child(caret())
-                        }
-                    }),
-            )
+    }
+
+    fn market_view(&self, cx: &mut Context<Self>) -> Div {
+        let m = &self.market;
+        let field = self.search_field("search", Field::Market, t("Suchen …", "Search …"), cx)
+            .bg(rgb(pal().tile))
             .when(!m.query.is_empty(), |r| {
                 r.child(
                     square("clear")
+                        .tooltip(tip_with(t("Suche leeren", "Clear search"), "Esc"))
                         .size(px(LG - SMALL))
                         .child(icon(Glyph::Close, BODY, pal().soft))
                         .on_click(cx.listener(|s, _, _, cx| {
@@ -1275,6 +1630,11 @@ impl Studio {
                 )
                 .child(
                     button(("add-sound", i)).rounded(px(RAD_SM))
+                        .tooltip(tip(if added {
+                            t("Im Soundboard zeigen", "Show on soundboard")
+                        } else {
+                            t("Zum Soundboard hinzufügen", "Add to soundboard")
+                        }))
                         .bg(rgb(pal().base))
                         .when(tiles, |b| b.size(px(BUTTON)).px_0())
                         .map(|b| {
@@ -1348,15 +1708,16 @@ impl Studio {
                         .child(t("Filter", "Filters"))
                         .when_some(filters.source, |b, source| b.child(source.name()))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            s.panel = Some(Panel::Filters(s.market.filters));
+                            s.market.show_filters = !s.market.show_filters;
                             cx.notify();
                         })))
                     .child(self.layout_button(cx).bg(rgb(pal().tile)).size(px(ROW)))
-                    .child(button("paste-link").h(px(ROW)).bg(rgb(pal().tile))
+                    .child(button("paste-link").tooltip(tip(t("Link von uwupad.me oder Myinstants", "Link from uwupad.me or Myinstants"))).h(px(ROW)).bg(rgb(pal().tile))
                         .child(icon(Glyph::Link, TITLE, pal().light))
                         .child(t("Link einfügen", "Paste link"))
                         .on_click(cx.listener(|s, _, _, cx| s.paste_link(cx)))),
             )
+            .when(m.show_filters, |c| c.child(self.filter_bar(cx)))
             .child(list)
     }
 
@@ -1368,16 +1729,23 @@ impl Studio {
             ClipAction::Remove => t("Vom Soundboard entfernen?", "Remove from soundboard?"),
             _ => pad.title(),
         };
+        let (glyph, color) = match action {
+            ClipAction::Record(_) => (Glyph::Keyboard, pal().light),
+            ClipAction::Remove => (Glyph::Remove, pal().light),
+            ClipAction::Delete => (Glyph::Trash, pal().danger),
+        };
         let mut panel = col()
             .occlude()
             .bg(rgb(pal().field))
-            .rounded(px(RAD))
+            .rounded(px(MD))
             .w(px(DIALOG_WIDTH))
-            .p(px(SM))
-            .gap(px(XS))
+            .p(px(MD))
+            .gap(px(SM))
             .child(row().gap(px(XS))
+                .child(icon(glyph, MD, color))
                 .child(title(heading.to_string()).flex_1().min_w_0().truncate())
-                .child(square("close-clip")
+                .child(square("close-clip").mr(px(-XXS)).rounded(px(RAD_SM))
+                    .tooltip(tip_with(t("Schließen", "Close"), "Esc"))
                     .child(icon(Glyph::Close, MD, pal().text))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.editor = None;
@@ -1385,55 +1753,16 @@ impl Studio {
                         cx.notify();
                     }))));
         let back = button("back")
-            .bg(rgb(pal().tile))
+            .h(px(ROW + SMALL))
+            .px(px(SM))
             .child(t("Abbrechen", "Cancel"))
-            .on_click(cx.listener(move |s, _, _, cx| s.open_clip(id, ClipAction::Options, cx)));
+            .tooltip(tip_with(t("Nichts ändern", "Change nothing"), "Esc"))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.editor = None;
+                s.message = None;
+                cx.notify();
+            }));
         match action {
-            ClipAction::Options => {
-                let option = |name: &'static str, glyph, heading: String, hint: &'static str, next, cx: &mut Context<Self>| {
-                    let delete = next == ClipAction::Delete;
-                    button(name)
-                        .h(px(ACTION_HEIGHT))
-                        .rounded(px(RAD_SM))
-                        .bg(rgb(pal().tile))
-                        .px(px(SM))
-                        .gap(px(SM))
-                        .child(icon(glyph, MD, if delete { pal().danger } else { pal().light }))
-                        .child(col().flex_1().min_w_0().gap(px(SMALL))
-                            .child(div().text_size(px(BODY)).text_color(rgb(if delete { pal().danger } else { pal().text }))
-                                .font_weight(FontWeight::SEMIBOLD).child(heading))
-                            .child(label(hint)))
-                        .child(icon(Glyph::Next, MD, pal().soft))
-                        .on_click(cx.listener(move |s, _, _, cx| s.open_clip(id, next, cx)))
-                };
-                let heading = match shortcut {
-                    Some(key) => format!("{} · {}", t("Kürzel ändern", "Change shortcut"), key.label()),
-                    None => t("Tastenkürzel festlegen", "Set keyboard shortcut").to_string(),
-                };
-                let hint = if shortcut.is_some() && !self.bindings.contains_key(&id) {
-                    t("Kürzel belegt. Wähle ein anderes.", "Shortcut in use. Choose another.")
-                } else {
-                    t("Startet und stoppt den Sound auch im Spiel.", "Play or stop the sound even while gaming.")
-                };
-                panel = panel.child(option("assign", Glyph::Keyboard, heading, hint, ClipAction::Record(None), cx));
-                panel = panel
-                    .child(label(t("Lautstärke dieses Sounds", "Volume for this sound")))
-                    .child(self.slider(Gain::Clip(id), cx));
-                let hint = if pad.file.is_some() {
-                    t("Die Datei bleibt auf deinem PC.", "The file stays on your PC.")
-                } else {
-                    t("Blendet diesen Standardsound dauerhaft aus.", "Permanently hide this built-in sound.")
-                };
-                panel = panel.child(option("remove", Glyph::Remove,
-                    t("Vom Soundboard entfernen", "Remove from soundboard").into(),
-                    hint, ClipAction::Remove, cx));
-                if pad.deletable() {
-                    panel = panel.child(option("confirm-delete", Glyph::Trash,
-                        t("Datei löschen", "Delete file").into(),
-                        t("Entfernt den Sound und löscht die Datei.", "Remove the sound and delete its file."),
-                        ClipAction::Delete, cx));
-                }
-            }
             ClipAction::Record(pending) => {
                 let mut held = Vec::new();
                 if mods.control { held.push(t("Strg", "Ctrl")); }
@@ -1455,15 +1784,15 @@ impl Studio {
                     .child(t("Zum Beispiel Strg+K, Alt+7 oder F8.", "Try Ctrl+K, Alt+7 or F8."))
                     .child(label(t("Das Kürzel gilt auch in anderen Apps.", "This shortcut also works in other apps.")))
                     .child(row().justify_end().gap(px(XS))
-                        .when(shortcut.is_some(), |v| v.child(button("unbind")
+                        .when(shortcut.is_some(), |v| v.child(button("unbind").h(px(ROW + SMALL))
                             .child(t("Kürzel entfernen", "Remove shortcut"))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.bind(id, None);
                                 cx.notify();
                             }))))
                         .child(back)
-                        .when_some(pending, |r, key| r.child(button("save-shortcut")
-                            .bg(rgb(pal().active)).text_color(rgb(pal().accent))
+                        .when_some(pending, |r, key| r.child(guide::primary("save-shortcut")
+                            .tooltip(tip_with(t("Speichern", "Save"), t("Eingabe", "Enter")))
                             .child(t("Speichern", "Save"))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.bind(id, Some(key));
@@ -1473,22 +1802,31 @@ impl Studio {
             }
             ClipAction::Remove | ClipAction::Delete => {
                 let delete = action == ClipAction::Delete;
-                let color = if delete { pal().danger } else { pal().light };
+                let text = if !delete && pad.file.is_some() {
+                    t("Die Datei bleibt auf deinem PC.", "The file stays on your PC.")
+                } else if !delete {
+                    t("Du kannst Standardsounds unten im Board wiederherstellen.", "You can restore default sounds at the end of the board.")
+                } else if self.settings.profiles.len() > 1 {
+                    t("Der Sound verschwindet aus allen Profilen. Das geht nicht zurück.", "The sound disappears from every profile. This cannot be undone.")
+                } else {
+                    t("Das geht nicht zurück.", "This cannot be undone.")
+                };
+                let confirm = t("Bestätigen", "Confirm");
+                let keys = t("Eingabe", "Enter");
                 panel = panel
-                    .when(pad.file.is_none(), |v| v.child(label(pad.title().to_string())))
-                    .when_some(pad.file.as_ref(), |v, path| {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        v.child(div().truncate().text_color(rgb(pal().light)).child(name.into_owned()))
-                    })
+                    .child(row().h(px(ROW + SMALL)).px(px(SM)).rounded(px(RAD_SM)).bg(rgb(pal().tile))
+                        .child(div().truncate().child(pad.title().to_string())))
+                    .child(label(text))
                     .child(row().justify_end().gap(px(XS))
                         .child(back)
-                        .child(button("confirm-action").bg(rgb(pal().tile)).text_color(rgb(color))
-                            .child(icon(if delete { Glyph::Trash } else { Glyph::Remove }, MD, color))
-                            .child(if delete {
-                                t("Endgültig löschen", "Delete permanently")
-                            } else {
-                                t("Entfernen", "Remove")
-                            })
+                        .child(if delete {
+                            button("confirm-action").h(px(ROW + SMALL)).px(px(MD))
+                                .bg(rgb(pal().active)).text_color(rgb(pal().danger))
+                        } else {
+                            guide::primary("confirm-action")
+                        }
+                            .tooltip(tip_with(confirm, keys))
+                            .child(if delete { t("Endgültig löschen", "Delete permanently") } else { t("Entfernen", "Remove") })
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.remove(id, delete);
                                 cx.notify();
@@ -1508,6 +1846,7 @@ impl Studio {
     /// The right side: soundboard or market, then the voice rack.
     fn board(&self, cx: &mut Context<Self>) -> Div {
         let columns = if self.settings.board_tiles { self.columns } else { 1 };
+        let shown = self.shown_pads();
         let grid = col()
             .id("clips")
             .overflow_y_scroll()
@@ -1515,8 +1854,10 @@ impl Studio {
             .gap(px(XXS))
             .flex_1()
             .min_h_0()
-            .children(sound_rows(&self.pads, columns, |i, pad| self.pad(pad, i, cx)))
-            .when(!self.settings.hidden_cues.is_empty(), |c| {
+            .children(sound_rows(&shown, columns, |i, pad| self.pad(pad, i, cx)))
+            .when(shown.is_empty() && !self.board_query.is_empty(), |c| c.child(
+                center().flex_none().h(px(PAD_TILE)).child(label(t("Kein Sound gefunden.", "No sound found.")))))
+            .when(!self.settings.hidden_cues.is_empty() && self.board_query.is_empty(), |c| {
                 c.child(center().flex_none().pt(px(XS)).child(button("restore-cues")
                     .bg(rgb(pal().tile))
                     .child(icon(Glyph::Reload, TITLE, pal().light))
@@ -1538,7 +1879,7 @@ impl Studio {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .gap(px(SM))
+            .gap(px(XS))
             .when_some(self.update.as_ref(), |c, update| {
                 c.child(row().flex_none().gap(px(XS)).px(px(XS)).py(px(SMALL))
                     .rounded(px(RAD)).bg(rgb(pal().active))
@@ -1549,6 +1890,7 @@ impl Studio {
                         .child(t("Installieren und neu starten", "Install and restart"))
                         .on_click(cx.listener(|s, _, _, cx| s.install_update(cx))))
                     .child(square("later")
+                        .tooltip(tip(t("Später", "Later")))
                         .child(icon(Glyph::Close, MD, pal().light))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.update = None;
@@ -1594,11 +1936,29 @@ impl Studio {
                     .child(
                         row()
                             .flex_none()
-                            .justify_end()
                             .gap(px(SMALL))
+                            .child(self.search_field("board-search", Field::Board,
+                                t("Sounds suchen …", "Search sounds …"), cx)
+                                .bg(rgb(pal().field))
+                                .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                                    if std::mem::take(&mut s.searching) {
+                                        cx.notify();
+                                    }
+                                }))
+                                .when(!self.board_query.is_empty(), |r| r.child(
+                                    square("board-clear")
+                                        .tooltip(tip_with(t("Suche leeren", "Clear search"), "Esc"))
+                                        .size(px(LG - SMALL))
+                                        .child(icon(Glyph::Close, BODY, pal().soft))
+                                        .on_click(cx.listener(|s, _, _, cx| {
+                                            cx.stop_propagation();
+                                            s.clear_search();
+                                            cx.notify();
+                                        })))))
                             .child(self.layout_button(cx).bg(rgb(pal().field)).size(px(ROW)))
                             .child(
                                 button("add")
+                                    .tooltip(tip(t("Audiodateien wählen oder ins Fenster ziehen", "Choose audio files or drag them into the window")))
                                     .h(px(ROW))
                                     .bg(rgb(pal().field))
                                     .child(icon(Glyph::Plus, TITLE, pal().light))
@@ -1607,6 +1967,7 @@ impl Studio {
                             )
                             .child(
                                 button("stop-all")
+                                    .tooltip(tip_with(t("Alle Sounds stoppen", "Stop all sounds"), "Esc"))
                                     .h(px(ROW))
                                     .bg(rgb(pal().field))
                                     .child(icon(Glyph::Stop, BODY, pal().light))
@@ -1618,232 +1979,49 @@ impl Studio {
                             ),
                     )
                     .child(fade("board", grid)),
+                Tab::Voice => c.child(fade("voice-tab", self.voice_view(cx))),
                 Tab::Market => c.child(fade("market", self.market_view(cx))),
             })
-            .when(!self.rack_below, |c| c.child(self.rack(cx)))
+            // The Voice tab shows the same effects in full.
+            .when(!self.rack_below && self.tab != Tab::Voice, |c| c.child(self.rack(cx)))
     }
 
-    fn filter_panel(&self, draft: Filters, cx: &mut Context<Self>) -> Div {
-        let source_button = |id: &'static str, text: &'static str, selected: bool, next: Filters| {
+    /// Filters of the Market. Every click applies at once.
+    fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
+        let now = self.market.filters;
+        let source = |id: &'static str, text: &'static str, source: Option<Source>, cx: &mut Context<Self>| {
+            settings::segment(id, text, now.source == source)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.apply_filters(Filters { source, ..s.market.filters }, cx);
+                }))
+        };
+        let option = |id: &'static str, text: &'static str, on: bool, next: Filters, cx: &mut Context<Self>| {
             button(id)
-                .flex_1()
-                .h(px(BUTTON))
-                .rounded(px(RAD_SM))
-                .when(selected, |b| b.bg(rgb(pal().hover)).text_color(rgb(pal().text)))
-                .when(!selected, |b| b.text_color(rgb(pal().soft)))
+                .h(px(ROW))
+                .bg(rgb(if on { pal().active } else { pal().field }))
+                .when(on, |b| b.text_color(rgb(pal().text)))
+                .when(on, |b| b.child(icon(Glyph::Check, SM, pal().accent)))
                 .child(text)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.panel = Some(Panel::Filters(next));
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |s, _, _, cx| s.apply_filters(next, cx)))
         };
-        let option = |id: &'static str, text: &'static str, on: bool, next: Filters| {
-            row()
-                .id(id)
-                .justify_between()
-                .gap(px(SM))
-                .h(px(LG + SM))
-                .px(px(SM))
-                .rounded(px(RAD_SM))
-                .cursor_pointer()
-                .hover(|v| v.bg(rgb(pal().hover)))
-                .text_color(rgb(if on { pal().text } else { pal().light }))
-                .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(switch(on))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.panel = Some(Panel::Filters(next));
-                    cx.notify();
-                }))
-        };
-        col()
-            .gap(px(SM))
-            .child(
-                row()
-                    .p(px(2.))
-                    .gap(px(2.))
-                    .rounded(px(RAD))
-                    .bg(rgb(pal().tile))
-                    .child(source_button("filter-all-sources", t("Alle", "All"), draft.source.is_none(), Filters { source: None, ..draft }))
-                    .child(source_button("filter-uwupad", "uwupad", draft.source == Some(Source::Uwupad), Filters { source: Some(Source::Uwupad), ..draft }))
-                    .child(source_button("filter-myinstants", "Myinstants", draft.source == Some(Source::Myinstants), Filters { source: Some(Source::Myinstants), ..draft })),
-            )
-            .child(
-                col()
-                    .p(px(2.))
-                    .rounded(px(RAD))
-                    .bg(rgb(pal().tile))
-                    .child(option("title-only", t("Alle Suchwörter im Titel", "All search terms in title"), draft.title, Filters { title: !draft.title, ..draft }))
-                    .child(option("hide-added", t("Sounds im Board ausblenden", "Hide sounds on board"), draft.hide_added, Filters { hide_added: !draft.hide_added, ..draft }))
-                    .child(option("alphabetical", t("Alphabetisch sortieren", "Sort A–Z"), draft.alphabetical, Filters { alphabetical: !draft.alphabetical, ..draft })),
-            )
-            .child(
-                row()
-                    .justify_end()
-                    .gap(px(SMALL))
-                    .child(button("reset-filters").h(px(ROW)).px(px(SM)).bg(rgb(pal().tile))
-                        .child(t("Zurücksetzen", "Reset"))
-                        .on_click(cx.listener(|s, _, _, cx| { s.panel = Some(Panel::Filters(Filters::default())); cx.notify(); })))
-                    .child(center().id("apply-filters").h(px(ROW)).px(px(SM)).rounded(px(RAD)).cursor_pointer()
-                        .text_size(px(LABEL)).bg(rgb(pal().accent)).text_color(rgb(pal().ink)).font_weight(FontWeight::SEMIBOLD)
-                        .hover(|b| b.bg(rgb(pal().accent_hover))).active(|b| b.opacity(0.75))
-                        .child(t("Anwenden", "Apply"))
-                        .on_click(cx.listener(move |s, _, _, cx| s.apply_filters(draft, cx)))),
-            )
-    }
-
-    fn playback_panel(&self, cx: &mut Context<Self>) -> Div {
-        let choices = [
-            (Playback::Replace, t("Vorherigen Sound stoppen und neuen abspielen", "Stop the previous sound and play the new one")),
-            (Playback::Overlay, t("Neuen Sound über den anderen abspielen", "Play the new sound over the other")),
-            (Playback::Stop, t("Aktuellen Sound stoppen", "Stop the current sound")),
-        ];
-        col().gap(px(XS)).child(label(t(
-            "Verhalten beim Klick auf einen Sound",
-            "What happens when you click a sound",
-        ))).child(col().gap(px(SMALL)).children(
-            choices.into_iter().enumerate().map(|(i, (mode, text))| {
-                button(("playback-choice", i)).justify_between().w_full().h(px(ROW)).px(px(SM))
-                    .rounded(px(RAD_SM)).bg(rgb(if self.settings.playback == mode { pal().active } else { pal().tile }))
-                    .text_color(rgb(if self.settings.playback == mode { pal().accent } else { pal().light }))
-                    .child(text)
-                    .when(self.settings.playback == mode, |v| v.child(icon(Glyph::Check, MD, pal().accent)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.set_playback(mode, cx)))
-            })
-        ))
-    }
-
-    fn guide(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let phones = panel == Panel::Headphones;
-        let (choice, device, heading, hint) = if phones {
-            (Choice::Phones, self.devices.phones.iter().find(|d| d.id == self.settings.phones),
-             t("1 von 3 · Kopfhörer", "1 of 3 · Headphones"),
-             t("Stell die Kopfhörer leise und teste den Ping. Du solltest ihn nur dort hören.",
-               "Turn down your headphones and test the ping. You should only hear it there."))
-        } else {
-            (Choice::Mic, self.devices.selectable_mics(self.settings.direct).find(|d| d.id == self.settings.mic),
-             t("2 von 3 · Mikrofon", "2 of 3 · Microphone"),
-             t("Setz die Kopfhörer auf. Starte den Test und sprich kurz. Hörst du dich? Dann geht es weiter.",
-               "Put on your headphones. Start the test and speak. If you hear yourself, continue."))
-        };
-        let name = device.map(|d| d.short()).unwrap_or(t("Gerät auswählen", "Choose device"));
-        let test = button("test-device").bg(rgb(pal().tile)).text_color(rgb(pal().text));
-        let mut body = col().id("guide-body").gap(px(XS))
-            .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
-            .overflow_y_scroll()
-            .child(row().justify_between().flex_none()
-                .child(title(heading))
-                .child(button("skip-guide").child(t("Überspringen", "Skip"))
-                    .on_click(cx.listener(|s, _, _, cx| { s.close_panel(); cx.notify(); }))))
-            .child(label(hint).text_color(rgb(pal().light)).flex_none())
-            .child(row().flex_none().id("guide-selector").child(self.select(choice, name, cx)));
-        if phones {
-            body = body.child(test.child(t("Ping abspielen", "Play ping"))
-                .on_click(cx.listener(|s, _, _, cx| { s.test_output(); cx.notify(); })))
-                .child(label(t("Kein Ton? Prüfe das Gerät und die Soundboard-Lautstärke.",
-                    "No sound? Check the device and soundboard volume.")).flex_none())
-                .child(button("next").bg(rgb(pal().active)).text_color(rgb(pal().accent))
-                    .child(t("Weiter zum Mikrofon", "Next: microphone"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.stop_test();
-                        s.message = None;
-                        s.panel = Some(Panel::Microphone);
-                        cx.notify();
-                    })));
-        } else {
-            body = body.child(row().gap(px(XS)).flex_none()
-                .child(test.child(if self.test_monitor {
-                    t("Test stoppen", "Stop test")
-                } else if self.monitor {
-                    t("Mithören aktiv", "Monitor on")
-                } else { t("Stimme testen", "Test voice") })
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if s.test_monitor {
-                        s.stop_test();
-                    } else if !s.monitor && !s.live() {
-                        s.monitor = true;
-                        s.start(false, cx);
-                        s.test_monitor = s.monitor;
-                    }
-                    cx.notify();
-                })))
-                .child(meter(self.meter)))
-                .child(label(if self.muted {
-                    t("Dein Mikrofon ist in Fono stummgeschaltet.", "Your mic is muted in Fono.")
-                } else {
-                    t("Für lokale Sounds brauchst du keine Zusatzsoftware.",
-                      "Local sounds need no extra software.")
-                }).flex_none())
-                .child(row().justify_between().flex_none()
-                    .child(button("back").child(t("Zurück", "Back"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.stop_test();
-                            s.message = None;
-                            s.panel = Some(Panel::Headphones);
-                            cx.notify();
-                        })))
-                    .child(button("next").bg(rgb(pal().active)).text_color(rgb(pal().accent))
-                        .child(t("Weiter zu Discord", "Next: Discord"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.stop_test();
-                            s.message = None;
-                            s.refresh();
-                            s.panel = Some(Panel::Discord);
-                            cx.notify();
-                        }))));
-        }
-        body
-    }
-
-    fn guide_route(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let route = self.devices.route(&self.settings).filter(|_| !self.settings.direct);
-        let hint = if let Some(route) = route {
-            let name = route.capture_name();
-            let auto = self.settings.auto_discord;
-            if crate::lang::english() {
-                format!("In Discord, choose {name} as the input device. {}", if auto {
-                    "The mix then starts by itself."
-                } else { "Then click Start mix." })
-            } else {
-                format!("Wähle in Discord als Eingabegerät „{name}“. {}", if auto {
-                    "Der Mix startet dann von selbst."
-                } else { "Klicke danach auf „Mix starten“." })
-            }
-        } else {
-            t("Wie soll dein Mix zu Discord kommen?", "How should your mix reach Discord?").to_string()
-        };
-        col().id("guide-body").gap(px(XS))
-            .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
-            .overflow_y_scroll()
-            .child(row().justify_between().flex_none()
-                .child(title(t("3 von 3 · Discord", "3 of 3 · Discord")))
-                .child(button("skip-guide").child(t("Überspringen", "Skip"))
-                    .on_click(cx.listener(|s, _, _, cx| { s.close_panel(); cx.notify(); }))))
-            .child(label(hint).text_color(rgb(pal().light)).flex_none())
-            .child(col().flex_none().gap(px(SMALL)).children(
-                self.route_options().into_iter().enumerate()
-                    .map(|(i, option)| self.option(Choice::Cable, i, option, cx))
-                    .collect::<Vec<_>>()))
-            .when(self.devices.routes.is_empty(), |v| v.child(self.cable_download(cx)))
-            .child(row().justify_between().flex_none()
-                .child(button("back").child(t("Zurück", "Back"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.message = None;
-                        s.panel = Some(Panel::Microphone);
-                        cx.notify();
-                    })))
-                .child(button("chat").bg(rgb(pal().tile)).child(t("Anleitung", "Instructions"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.close_panel();
-                        s.panel = Some(Panel::Help);
-                        cx.notify();
-                    })))
-                .child(button("finish").bg(rgb(pal().active)).text_color(rgb(pal().accent))
-                    .child(t("Zum Soundboard", "Soundboard"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.close_panel();
-                        s.tab = Tab::Board;
-                        cx.notify();
-                    }))))
+        row()
+            .flex_none()
+            .flex_wrap()
+            .gap(px(SMALL))
+            .child(settings::segments([
+                source("filter-all-sources", t("Alle Quellen", "All sources"), None, cx),
+                source("filter-uwupad", "uwupad", Some(Source::Uwupad), cx),
+                source("filter-myinstants", "Myinstants", Some(Source::Myinstants), cx),
+            ]).bg(rgb(pal().field)))
+            .child(option("title-only", t("Alle Wörter im Titel", "All words in title"), now.title,
+                Filters { title: !now.title, ..now }, cx))
+            .child(option("hide-added", t("Ohne Sounds im Board", "Hide sounds on board"), now.hide_added,
+                Filters { hide_added: !now.hide_added, ..now }, cx))
+            .child(option("alphabetical", t("A–Z sortieren", "Sort A–Z"), now.alphabetical,
+                Filters { alphabetical: !now.alphabetical, ..now }, cx))
+            .when(now != Filters::default(), |r| r.child(
+                button("reset-filters").h(px(ROW)).child(t("Zurücksetzen", "Reset"))
+                    .on_click(cx.listener(|s, _, _, cx| s.apply_filters(Filters::default(), cx)))))
     }
 
     fn cable_download(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1851,316 +2029,13 @@ impl Studio {
             .child(t("VB-CABLE herunterladen ↗", "Download VB-CABLE ↗"))
             .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://vb-audio.com/Cable/")))
     }
-
-    /// The direct mix first, then every complete cable. `choose` relies on this order.
-    fn route_options(&self) -> Vec<(String, String, bool)> {
-        std::iter::once((
-            t("Wie Mikrofon", "Same as mic").to_string(),
-            t("Direkt im Mikrofon. Braucht Equalizer APO.", "Right in your mic. Needs Equalizer APO.").to_string(),
-            self.settings.direct,
-        ))
-        .chain(self.devices.routes.iter().map(|r| {
-            (
-                r.capture_name().to_string(),
-                format!("{} {}. {}", t("Über", "Via"), r.label,
-                    t("Keine weitere Einrichtung.", "No further setup.")),
-                !self.settings.direct && self.settings.route.as_ref() == Some(&r.pair()),
-            )
-        }))
-        .collect()
-    }
-
-    fn option(&self, which: Choice, i: usize, (name, subtitle, selected): (String, String, bool),
-        cx: &mut Context<Self>) -> Stateful<Div> {
-        row()
-            .id(("device", i))
-            .p(px(XS))
-            .flex_none()
-            .justify_between()
-            .cursor_pointer()
-            .rounded(px(RAD))
-            .when(selected, |s| s.bg(rgb(pal().active)))
-            .hover(|s| s.bg(rgb(pal().hover)))
-            .child(
-                col()
-                    .gap(px(SMALL))
-                    .min_w_0()
-                    .child(div().child(name))
-                    .when(!subtitle.is_empty(), |v| {
-                        v.child(label(subtitle).text_color(rgb(pal().light)))
-                    }),
-            )
-            .when(selected, |v| v.child(icon(Glyph::Check, MD, pal().accent)))
-            .on_click(cx.listener(move |s, _, _, cx| s.choose(which, i, cx)))
-    }
-
-    fn app_panel(&self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> Div {
-        let close = |s: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-            s.close_panel();
-            cx.notify();
-        };
-        let (heading, glyph, body) = match panel {
-            Panel::Filters(draft) => (
-                t("Filter", "Filters"), Glyph::Sliders, self.filter_panel(draft, cx).into_any_element()
-            ),
-            Panel::Headphones | Panel::Microphone => (
-                t("Willkommen bei Fono", "Welcome to Fono"), Glyph::Mark,
-                self.guide(panel, window, cx).into_any_element()
-            ),
-            Panel::Discord => (
-                t("Willkommen bei Fono", "Welcome to Fono"), Glyph::Mark,
-                self.guide_route(window, cx).into_any_element()
-            ),
-            Panel::Help => {
-                let step = |heading: &'static str, text: &'static str| {
-                    col().flex_none().gap(px(SMALL))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
-                        .child(label(text).text_color(rgb(pal().light)))
-                };
-                let steps = col().id("help-steps")
-                    .max_h(window.viewport_size().height - px(HEADER + BUTTON + SM * 5.))
-                    .overflow_y_scroll().gap(px(SM))
-                    .child(button("guide").bg(rgb(pal().active)).text_color(rgb(pal().accent))
-                        .child(t("Kopfhörer und Mikrofon testen", "Test headphones and mic"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            if s.live() || s.settings.manual_live {
-                                s.message = Some(t("Beende zuerst den Anruf und stoppe den Mix.",
-                                    "End your call and stop the mix first.").into());
-                            } else {
-                                s.panel = Some(Panel::Headphones);
-                            }
-                            cx.notify();
-                        })))
-                    .when(self.settings.direct, |v| v
-                        .child(step(t("1. Geräte wählen", "1. Choose devices"),
-                            t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“.",
-                              "Choose your mic and headphones. In the Discord row, select Same as mic.")))
-                        .child(step(t("Vor der Installation", "Before installing"),
-                            t("Equalizer APO 1.4.2 deaktiviert Protected AudioDG systemweit bis zur Deinstallation. Das kann geschützte Medien betreffen. Sichere vorhandene Filter.",
-                              "Equalizer APO 1.4.2 disables Protected AudioDG system-wide until uninstalled. This may affect protected media. Back up existing filters.")))
-                        .child(button("apo").bg(rgb(pal().tile))
-                            .child(t("Equalizer APO herunterladen ↗", "Download Equalizer APO ↗"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://sourceforge.net/projects/equalizerapo/files/1.4.2/"))))
-                        .child(step(t("2. Mikrofon einrichten", "2. Set up your mic"),
-                            t("Installiere Equalizer APO separat. Klicke in Fono auf „Einrichten“. Wähle im Device Selector unter „Aufnahmegeräte“ nur dein Mikrofon und bestätige mit OK.",
-                              "Install Equalizer APO separately. Click Set up in Fono. In Device Selector, select only your mic under Capture devices and click OK.")))
-                        .child(step(t("3. In Discord testen", "3. Test in Discord"),
-                            t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
-                              "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
-                        .child(step(t("Nur du hörst den Sound?", "Only you can hear it?"),
-                            t("Schalte in Discord „Systemeingabeverarbeitung umgehen“ aus. Aktiviere die Audioverbesserungen für das Mikrofon in Windows. Das Vorhören im Markt läuft nur über Kopfhörer.",
-                              "Turn off Bypass system input processing in Discord. Enable audio enhancements for your mic in Windows. Market previews only play through headphones.")))
-                        .child(step(t("Lieber mit virtuellem Kabel?", "Prefer a virtual cable?"),
-                            t("Installiere VB-CABLE und wähle in der Zeile „Discord“ den Eintrag „CABLE Output“. Dafür brauchst du kein Equalizer APO.",
-                              "Install VB-CABLE and choose CABLE Output in the Discord row. This works without Equalizer APO.")))
-                        .child(self.cable_download(cx)))
-                    .when(!self.settings.direct, |v| v
-                        .child(step(t("1. Geräte wählen", "1. Choose devices"),
-                            t("Wähle Mikrofon und Kopfhörer. Wähle in der Zeile „Discord“ dein Kabel, bei VB-CABLE „CABLE Output“.",
-                              "Choose your mic and headphones. In the Discord row, select your cable. For VB-CABLE, that is CABLE Output.")))
-                        .when(self.devices.routes.is_empty(), |v| v.child(self.cable_download(cx)))
-                        .child(step(t("2. In Discord testen", "2. Test in Discord"),
-                            t("Wähle in Discord dasselbe Eingabegerät. Starte den Mix. Prüfe außerhalb eines Anrufs im Discord-Mikrofontest erst deine Stimme, dann einen Soundboard-Clip.",
-                              "Select the same input in Discord. Start the mix. Outside a call, use Discord’s mic test to check your voice, then a soundboard clip.")))
-                        .child(step(t("Mix von selbst starten", "Start the mix by itself"),
-                            t("Mit „Discord-Automatik“ in der Zeile „Discord“ startet der Mix, sobald Discord das Kabel nutzt. Für Spiele klickst du auf „Mix starten“.",
-                              "With Discord auto in the Discord row, the mix starts once Discord uses the cable. For games, click Start mix.")))
-                        .child(step(t("Ohne Kabel", "Without a cable"),
-                            t("Wähle in der Zeile „Discord“ die Option „Wie Mikrofon“. Dafür brauchst du Equalizer APO.",
-                              "In the Discord row, select Same as mic. This needs Equalizer APO."))));
-                (t("Hilfe", "Help"), Glyph::Help, steps.into_any_element())
-            }
-            Panel::Info => {
-                let detail = |name: &'static str, value: &'static str| {
-                    row().h(px(ROW)).px(px(SM)).flex_none()
-                        .justify_between()
-                        .child(label(name).text_color(rgb(pal().light)))
-                        .child(div().text_color(rgb(pal().text)).child(value))
-                };
-                let checking = matches!(self.update_status, UpdateStatus::Checking);
-                let status = match &self.update_status {
-                    UpdateStatus::Idle | UpdateStatus::Checking => None,
-                    UpdateStatus::NoUpdate => Some(t("Kein Update verfügbar.", "No update available.").to_string()),
-                    UpdateStatus::Failed => Some(t("Prüfung fehlgeschlagen. Bitte erneut versuchen.",
-                                                   "Update check failed. Try again.").to_string()),
-                    UpdateStatus::Available(version) => Some(format!("Fono {version} {}",
-                        t("ist verfügbar.", "is available."))),
-                };
-                let details = col().gap(px(XS))
-                    .child(label(t("Mikrofon, Stimmeffekte und Soundboard für Windows",
-                                   "Microphone, voice effects and soundboard for Windows")))
-                    .child(col().rounded(px(RAD)).bg(rgb(pal().tile))
-                        .child(detail(t("Version", "Version"), env!("CARGO_PKG_VERSION")))
-                        .child(detail(t("Build", "Build"), if cfg!(debug_assertions) {
-                            t("Entwicklung", "Development")
-                        } else { t("Release", "Release") }))
-                        .child(detail(t("Audioweg", "Audio route"), if self.settings.direct {
-                            t("Direkt über Mikrofon", "Direct via mic")
-                        } else { t("Virtuelles Kabel", "Virtual cable") })))
-                    .when_some(status, |v, text| v.child(label(text).text_color(rgb(pal().light))))
-                    .child(button("check-updates").bg(rgb(pal().tile))
-                        .child(icon(Glyph::Reload, TITLE, if checking { pal().soft } else { pal().accent }))
-                        .child(if checking {
-                            t("Suche nach Updates …", "Checking for updates …")
-                        } else {
-                            t("Nach Updates suchen", "Check for updates")
-                        })
-                        .when(!checking, |b| b.on_click(cx.listener(|s, _, _, cx| s.check_updates(cx)))))
-                    .when(!checking && self.update.is_some(), |v| v.child(
-                        button("info-install").bg(rgb(pal().active)).text_color(rgb(pal().accent))
-                            .child(t("Installieren und neu starten", "Install and restart"))
-                            .on_click(cx.listener(|s, _, _, cx| s.install_update(cx)))
-                    ));
-                (t("Über Fono", "About Fono"), Glyph::Mark, details.into_any_element())
-            }
-            Panel::Playback => (
-                t("Abspielverhalten", "Playback behavior"), Glyph::Speaker,
-                self.playback_panel(cx).into_any_element()
-            ),
-        };
-        center().absolute().inset_0().top(px(HEADER)).occlude()
-            .child(div().id("panel-backdrop").absolute().inset_0().bg(rgba(pal().scrim))
-                .on_click(cx.listener(close)))
-            .child(col().occlude().bg(rgb(pal().field)).rounded(px(RAD))
-                .w(px(DIALOG_WIDTH)).p(px(MD)).pt(px(SM)).gap(px(SM))
-                .child(row().h(px(ROW)).gap(px(XS))
-                    .child(if matches!(glyph, Glyph::Mark) {
-                        app_icon(MD).into_any_element()
-                    } else {
-                        icon(glyph, MD, pal().light).into_any_element()
-                    })
-                    .child(title(heading).flex_1())
-                    .child(square("close-panel").mr(px(-XXS)).rounded(px(RAD_SM))
-                        .child(icon(Glyph::Close, TITLE, pal().soft))
-                        .on_click(cx.listener(close))))
-                .child(body))
-    }
-
-    fn dialog(&self, which: Choice, window: &Window, cx: &mut Context<Self>) -> Div {
-        let (heading, options): (&str, Vec<(String, String, bool)>) = match which {
-            Choice::Mic => (
-                t("Mikrofon", "Microphone"),
-                self.devices
-                    .selectable_mics(self.settings.direct)
-                    .map(|d| (d.name.clone(), String::new(), d.id == self.settings.mic))
-                    .collect(),
-            ),
-            Choice::Phones => (
-                t("Kopfhörer", "Headphones"),
-                self.devices
-                    .phones
-                    .iter()
-                    .map(|d| (d.name.clone(), String::new(), d.id == self.settings.phones))
-                    .collect(),
-            ),
-            Choice::Cable => (
-                t("Eingang in Discord und Spielen", "Input in Discord and games"),
-                self.route_options(),
-            ),
-        };
-        let limit = window.viewport_size().height
-            - px(HEADER
-                + 84.
-                + if which == Choice::Cable && !self.settings.direct {
-                    44.
-                } else {
-                    0.
-                }
-                + if which == Choice::Cable && self.devices.routes.is_empty() {
-                    BUTTON + XS
-                } else {
-                    0.
-                });
-        let mut list = col()
-            .id("options")
-            .max_h(limit)
-            .overflow_y_scroll()
-            .gap(px(SMALL));
-        if options.is_empty() {
-            list=list.child(label(t("Kein aktives Gerät gefunden.", "No active device found.")).p(px(XS)));
-        }
-        for (i, option) in options.into_iter().enumerate() {
-            list = list.child(self.option(which, i, option, cx));
-        }
-        center()
-            .absolute()
-            .inset_0()
-            .top(px(HEADER))
-            .occlude()
-            .child(
-                div()
-                    .id("scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(pal().scrim))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.menu = None;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                col()
-                    .occlude()
-                    .bg(rgb(pal().field))
-                    .rounded(px(RAD))
-                    .w(px(DIALOG_WIDTH))
-                    .p(px(MD)).pt(px(SM))
-                    .gap(px(XS))
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(title(heading.to_string()))
-                            .child(
-                                row()
-                                    .gap(px(SMALL))
-                                    .child(
-                                        square("refresh")
-                                            .child(icon(Glyph::Reload, MD, pal().light))
-                                            .on_click(cx.listener(|s, _, _, cx| {
-                                                s.refresh();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        square("cancel")
-                                            .child(icon(Glyph::Close, MD, pal().text))
-                                            .on_click(cx.listener(|s, _, _, cx| {
-                                                s.menu = None;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(list)
-                    .when(which == Choice::Cable && self.devices.routes.is_empty(), |v| {
-                        v.child(self.cable_download(cx))
-                    })
-                    .when(which == Choice::Cable && !self.settings.direct, |v| {
-                        v.child(
-                            row()
-                                .justify_between()
-                                .gap(px(XS))
-                                .px(px(XS))
-                                .child(
-                                    col().child(t("Discord-Automatik", "Discord auto")).child(label(
-                                        t("Mix starten, wenn Discord den Eingang nutzt.", "Start the mix when Discord uses the input."),
-                                    )),
-                                )
-                                .child(
-                                    toggle("auto", self.settings.auto_discord)
-                                        .on_click(cx.listener(|s, _, _, cx| s.toggle_discord(cx))),
-                                ),
-                        )
-                    }),
-            )
-    }
 }
 
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Room left of the desk decides how many soundboard tiles fit in a row.
         let desk = 3. * STRIP + MASTER + 2. * XS + 4. * XS + 1.;
-        let room = f32::from(window.viewport_size().width) - desk - 3. * MD;
+        let room = f32::from(window.viewport_size().width) - desk - 3. * XS;
         self.columns = (((room + XXS) / (PAD_MIN_WIDTH + XXS)).floor() as usize).max(2);
         // The voice rack sits under the soundboard and only spans the window when it does not fit there.
         let rack = 2. * SM + 3. * BUTTON + 2. * SMALL + XS + 7. * KNOB_COLUMN + 7. * SMALL;
@@ -2175,34 +2050,24 @@ impl Render for Studio {
             .text_size(px(BODY))
             .line_height(relative(1.25))
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    s.adjust(e.position, cx);
-                } else {
-                    s.end_drag();
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.end_drag()))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, _| s.end_drag()))
+            .child(drag_events(cx.entity()))
             .child(self.bar(window, cx))
             .child(
                 col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(SM))
-                    .px(px(MD))
-                    .pt(px(XS))
-                    .pb(px(MD))
+                    .gap(px(XS))
+                    .p(px(XS))
                     .child(
                         row()
                             .flex_1()
                             .min_h_0()
                             .items_start()
-                            .gap(px(MD))
+                            .gap(px(XS))
                             .child(self.desk(cx))
                             .child(self.board(cx).h_full()),
                     )
-                    .when(self.rack_below, |c| c.child(self.rack(cx))),
+                    .when(self.rack_below && self.tab != Tab::Voice, |c| c.child(self.rack(cx))),
             )
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 s.add_files(paths.paths().to_vec(), cx);
@@ -2228,10 +2093,10 @@ impl Render for Studio {
                 ))
             })
             .when_some(self.panel, |v, panel| {
-                v.child(fade("app-panel", self.app_panel(panel, window, cx)))
+                v.child(fade("guide", self.guide_page(panel, cx)))
             })
             .when_some(self.menu, |v, which| {
-                v.child(fade("dialog", self.dialog(which, window, cx)))
+                v.child(fade("settings-page", self.settings_page(which, cx)))
             })
             .when_some(self.editor, |v, (id, action)| {
                 v.when_some(self.pads.iter().find(|p| p.id == id), |v, pad| {
@@ -2256,6 +2121,7 @@ impl Render for Studio {
                         .child(div().flex_1().min_w_0().text_size(px(LABEL)).child(msg))
                         .child(
                             square("dismiss")
+                                .tooltip(tip(t("Schließen", "Close")))
                                 .child(icon(Glyph::Close, MD, pal().light))
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.message = None;
