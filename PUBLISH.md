@@ -36,7 +36,7 @@ if ($expected -cne "$hash  $name") { throw 'Checksum or file name does not match
 if ((Get-Item -LiteralPath $name).Length -gt 128MB) { throw 'Installer too large.' }
 ```
 
-- Test a fresh install and an upgrade in a separate Windows test profile. Check launch, the version under **ⓘ**, local clip playback, and existing settings and shortcuts after the upgrade.
+- Test a fresh install and an upgrade in a separate Windows test profile. Check launch, the version under **Settings → About Fono**, local clip playback, and existing settings and shortcuts after the upgrade.
 - Compare the draft's tag, file name, app version and target commit. Check the generated notes and add the steps for users. If something differs, stop the release and fix the package.
 
 ## 4. Release and verify
@@ -44,5 +44,5 @@ if ((Get-Item -LiteralPath $name).Length -gt 128MB) { throw 'Installer too large
 Open the checked draft under [Releases](https://github.com/Mailo037/Fono/releases). Once approved, publish it as the stable, latest release. The updater uses GitHub's `releases/latest` and expects `vX.Y.Z` and `Fono-X.Y.Z-Setup-x64.exe` with a `sha256:…` digest provided by GitHub.
 
 1. Check [the latest release](https://github.com/Mailo037/Fono/releases/latest) and both downloads. Compare the installer's digest with the local checksum.
-2. With an older installed version that has the updater, check **ⓘ → Check for updates → Install and restart**. Then check the version and profile. The originally released version 0.1.0 needs the manual download.
+2. With an older installed version that has the updater, check **Settings → About Fono → Check for updates → Install and restart**. Then check the version and profile. The originally released version 0.1.0 needs the manual download.
 3. The `github_download` [network test](docs/DEVELOPMENT.md#network-and-publishing) also checks the public installer in memory. It does not run it.

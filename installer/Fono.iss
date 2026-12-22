@@ -53,7 +53,11 @@ Source: "..\docs\UPDATES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 [Icons]
 Name: "{userprograms}\Fono"; Filename: "{app}\Fono.exe"
 Name: "{userdesktop}\Fono"; Filename: "{app}\Fono.exe"; Tasks: desktopicon
-Name: "{userstartup}\Fono"; Filename: "{app}\Fono.exe"; Parameters: "--startup"; Tasks: startup
+Name: "{userstartup}\Fono"; Filename: "{app}\Fono.exe"; Parameters: "--startup"; Tasks: startup; Check: not WizardSilent
+
+[UninstallDelete]
+; Fono can create this shortcut itself. Updates run silently and leave the choice in Fono alone.
+Type: files; Name: "{userstartup}\Fono.lnk"
 
 [Run]
 Filename: "{app}\Fono.exe"; Description: "{cm:LaunchProgram,Fono}"; Flags: nowait postinstall skipifsilent

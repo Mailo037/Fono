@@ -268,10 +268,12 @@ impl Engine {
         } else if broadcast {
             devices.validate(settings)?;
             let route = devices.route(settings).context(t("Ausgang fehlt.", "Output is missing."))?;
-            device(&route.capture.id, true).context(t("Kabel-Eingang fehlt.", "Cable input is missing."))?;
+            if let Some(capture) = &route.capture {
+                device(&capture.id, true).context(t("Kabel-Eingang fehlt.", "Cable input is missing."))?;
+            }
             let queue = pipe(rate);
             let output = sink(&route.render.id, queue.clone(), rate, fault.clone())
-                .context(t("Virtuelles Kabel nicht verfügbar.", "Virtual cable not available."))?;
+                .context(t("Ausgang nicht verfügbar.", "Output not available."))?;
             (Some(output), Destination::Cable(queue))
         } else {
             (None, Destination::Local)
@@ -1120,8 +1122,9 @@ mod tests {
         }
         ensure!(!items.routes.is_empty(), "Kein Paar gefunden.");
         for route in items.routes {
-            println!("{} -> {}", route.render.name, route.capture.name);
-            let d = device(&route.capture.id, true)?;
+            let capture = route.capture.as_ref().unwrap();
+            println!("{} -> {}", route.render.name, capture.name);
+            let d = device(&capture.id, true)?;
             println!("Capture {:?}", d.default_input_config()?);
             for _ in 0..2 {
                 let fault = Fault::default();

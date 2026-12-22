@@ -16,7 +16,7 @@ Fono is a Windows app for microphone, monitoring, voice effects and soundboard. 
 
 ## Helping users
 
-1. **Clarify the goal.** Listen locally, send to Discord or install an update? Use screenshots and error messages already shown. If needed, ask specifically for the status shown at the top and the audio route under **ⓘ**. The originally released 0.1.0 may not have this dialog yet.
+1. **Clarify the goal.** Listen locally, send to Discord or install an update? Use screenshots and error messages already shown. If needed, ask specifically for the status shown at the top and the audio route under **Settings (gear) → About Fono**. The originally released 0.1.0 may not have this page yet.
 2. **Narrow it down locally.** Turn the headphones down. With the mix stopped, test a soundboard clip, then the voice with **Monitor**. If that already fails, first check the affected device, level and mute.
 3. **Check the target app.** For "I hear the clip, Discord doesn't", first tell soundboard and Market apart. Market previews stay local. **Headphones only** means no mix is being sent. If the mix is running, use the table below.
 4. **Confirm the result.** In the target app's microphone test, outside a call, check voice and soundboard clip separately. **Live · Direct** only confirms the effect's response. A local level does not confirm that Discord receives anything.
@@ -28,7 +28,7 @@ Fono is a Windows app for microphone, monitoring, voice effects and soundboard. 
 | **Live · Direct**, only voice in Discord | Choose the same microphone in both apps. Turn off **Bypass System Audio Input Processing** in Discord. Turn on Windows audio enhancements. Raw mode bypasses Equalizer APO. |
 | Virtual cable | Choose the same recording device in Fono and Discord, for VB-CABLE **CABLE Output**. Both cable ends must be active. Discord auto only applies here. On first launch Fono picks an installed cable itself, otherwise **Same as mic**. After that only the user decides. |
 | Voice or clip cuts out | Check the noise gate and Discord's noise suppression one at a time. Test again after each step. |
-| Update missing | Tell the app update under **ⓘ** apart from **Update** for the microphone effect. Check the path of the running EXE. The preview does not install app updates. |
+| Update missing | Tell the app update under **Settings → About Fono** apart from **Update** for the microphone effect. Check the path of the running EXE. The preview does not install app updates. |
 
 ## Protect user data and running audio
 

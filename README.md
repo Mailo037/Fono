@@ -8,10 +8,12 @@ Windows 10 and 11 · x64 · English and German
 
 ## What it does
 
-- **Soundboard** – Play your own clips with a click or a global shortcut, even while gaming. A green fill shows how far each sound has played.
+- **Soundboard** – Play your own clips with a click or a global shortcut, even while gaming. Set the volume of every sound, even while it plays.
 - **Market** – Search uwupad.me and Myinstants, preview sounds privately on your headphones and add your favourites to the soundboard.
-- **Voice** – Reduce background noise and hum, even out your volume, or change your voice with pitch, echo and reverb.
+- **Voice** – Reduce background noise and hum, even out your volume, or change your voice with pitch, bass, mid, treble, distortion, radio and reverb. Save your own voices.
+- **Profiles** – Switch between sets of sounds, shortcuts, voices, devices and colours.
 - **Monitor** – Hear yourself on your headphones, with a volume that is separate from the mix.
+- **In the background** – Close the window and Fono keeps running next to the clock.
 - **Works with your mic** – Other apps get the mix through your normal microphone or a virtual cable.
 
 Fono does not record your voice and does not change your Windows default devices.

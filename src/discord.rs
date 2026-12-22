@@ -193,6 +193,8 @@ mod tests {
         let devices = Devices::scan(&WindowsCables)?;
         let id = devices.routes[0]
             .capture
+            .as_ref()
+            .unwrap()
             .id
             .parse::<cpal::DeviceId>()
             .unwrap();

@@ -8,7 +8,13 @@ The two outputs correct clock drift separately. Their reserve starts at 10 ms on
 
 For headphone output (**Monitor**, local playback and previews), Fono opens a WASAPI shared-mode stream with `AudioCategory_GameChat`. Windows leaves this stream out of process loopback capture (for example Discord screen sharing with all sounds) without turning down other programs. Classic device-wide WASAPI loopback ("desktop audio" on the same output device) always mixes all shared-mode streams of that device.
 
-The audio engine chooses between local preview, virtual cable and direct microphone effect. The replaceable `RoutingProvider` in `src/routing.rs` detects [VB-CABLE](https://vb-audio.com/Cable/) and [Virtual Audio Cable](https://vac.muzychenko.net/en/). [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) reads the playback of an existing device. It cannot write samples into a physical microphone.
+The audio engine chooses between local preview, virtual cable and direct microphone effect. The replaceable `RoutingProvider` in `src/routing.rs` detects [VB-CABLE](https://vb-audio.com/Cable/) and [Virtual Audio Cable](https://vac.muzychenko.net/en/). [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) reads the playback of an existing device. It cannot write samples into a physical microphone. Any other output can also be chosen by hand. Such a route has no recording end, so Discord auto stays off, and Fono never suggests it.
+
+The window is only a view of the running app. `src/tray.rs` owns the icon in the notification area on its own thread. Closing the window hides it, so the audio engine, shortcuts and the Stream Deck connection stay alive in the same process.
+
+`Settings` in `src/routing.rs` keeps the profile in use in its own fields and all profiles in `profiles`. `keep_profile` copies the fields back before saving, `use_profile` changes to another one. Microphone, headphones, voice and look come from `defaults` unless the profile switches on its own `Own` value. Versions up to 0.3.1 do not know `profiles` and drop the list when they save.
+
+`src/checks.rs` looks at the installation of Equalizer APO, the registered microphone, the filter file and Discord's capture sessions for the help page and the setup. It only reads and needs no elevated rights.
 
 ## Direct mix
 

@@ -1,6 +1,6 @@
 {
   "Name": "Fono",
-  "Version": "0.3.1",
+  "Version": "0.4.0",
   "Author": "Fono",
   "Description": "Fono vom Stream Deck steuern. Die Tasten zeigen live, was Fono gerade macht.",
   "Icon": "images/fono",
