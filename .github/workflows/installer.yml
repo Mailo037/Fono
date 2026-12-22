@@ -23,6 +23,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,6 +37,14 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           if (!$version -or $env:VERSION -cne $version) { throw 'Version stimmt nicht mit Cargo.toml überein.' }
+      # Windows CI already tests every commit on main. Do not run the same tests twice.
+      - name: Windows CI prüfen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $passed = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$env:GITHUB_SHA&status=success" --jq .total_count
+          if ($LASTEXITCODE -or [int]$passed -lt 1) { throw 'Windows CI ist für diesen Commit nicht grün. Erst abwarten, dann neu starten.' }
       - name: Inno Setup 6 bereitstellen
         shell: pwsh
         run: |
@@ -41,9 +52,9 @@ jobs:
             choco install innosetup --version=6.4.3 --yes --no-progress
             if ($LASTEXITCODE) { throw 'Inno Setup fehlt.' }
           }
-      - name: Tests und Windows-Installer
+      - name: Windows-Installer
         shell: pwsh
-        run: ./build.ps1 -Installer -Test
+        run: ./build.ps1 -Installer
       - name: Stream-Deck-Plugin
         shell: pwsh
         run: ./build.ps1 -Plugin

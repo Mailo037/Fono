@@ -21,7 +21,7 @@ Open [Actions → Windows-Installer vorbereiten](https://github.com/Mailo037/Fon
 | `draft` off | Only the `fono-windows` artifact, available for seven days |
 | `draft` on | Also an unpublished release draft with tag `vX.Y.Z` and generated notes |
 
-The workflow builds and tests on Windows. It also includes the Stream-Deck plugin in the artifact and draft release. It publishes nothing automatically. If you start a new run with a draft after a trial run, check the files of **that** run before releasing.
+Wait until Windows CI is green for the commit. The workflow stops otherwise, because it does not repeat the tests. It builds on Windows. It also includes the Stream-Deck plugin in the artifact and draft release. It publishes nothing automatically. If you start a new run with a draft after a trial run, check the files of **that** run before releasing.
 
 ## 3. Check exactly the release package
 
