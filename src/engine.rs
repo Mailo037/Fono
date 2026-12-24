@@ -1,7 +1,7 @@
 use crate::{
     bus::{self, Mapping, Writer},
     mix::{Controls, Mixer, Pipe, Reader, pipe},
-    routing::{Devices, Settings},
+    routing::{DEFAULT_OUTPUT, Devices, Settings},
 };
 use crate::lang::t;
 use anyhow::{Context, Result, bail, ensure};
@@ -175,7 +175,7 @@ pub struct Preview {
 
 impl Preview {
     pub fn start(devices: &Devices, settings: &Settings, clip: Arc<crate::clips::Clip>) -> Result<Self> {
-        let endpoint = Engine::headphone_id(devices, settings)?;
+        let (endpoint, _) = Engine::headphone_id(devices, settings)?;
         let gain = settings.clip_gain as f32 / 100.;
         let done = Arc::new(AtomicBool::new(false));
         let flag = done.clone();
@@ -227,6 +227,8 @@ pub struct Engine {
     _send: Option<Stream>,
     direct: Option<(Arc<Mapping>, std::time::Instant)>,
     phones: Option<private_output::PrivateStream>,
+    /// The device `phones` plays on.
+    heard: String,
     pub controls: Arc<Controls>,
     pub rate: u32,
     monitor: Pipe,
@@ -311,6 +313,7 @@ impl Engine {
             _send: output,
             direct,
             phones: None,
+            heard: String::new(),
             controls,
             rate,
             monitor,
@@ -321,7 +324,7 @@ impl Engine {
 
     /// An explicit pad click while stopped opens only the physical output.
     pub fn audition(devices: &Devices, settings: &Settings) -> Result<Self> {
-        let endpoint = Self::headphone_id(devices, settings)?;
+        let (endpoint, heard) = Self::headphone_id(devices, settings)?;
         let controls = Controls::new(settings);
         controls.listening.store(true, Relaxed);
         let mixer_controls = controls.clone();
@@ -345,6 +348,7 @@ impl Engine {
             _send: None,
             direct: None,
             phones: Some(stream),
+            heard,
             controls,
             rate,
             monitor: pipe(rate),
@@ -379,17 +383,24 @@ impl Engine {
         self._mic.is_none()
     }
 
-    fn headphone_id(devices: &Devices, settings: &Settings) -> Result<String> {
-        ensure!(
-            devices.phones.iter().any(|d| d.id == settings.phones),
+    /// The device the headphones play on, while they are open.
+    pub fn heard(&self) -> Option<&str> {
+        self.phones.is_some().then_some(self.heard.as_str())
+    }
+
+    /// The Windows endpoint of the headphones and their ID in the device list.
+    fn headphone_id(devices: &Devices, settings: &Settings) -> Result<(String, String)> {
+        let phones = devices.headphones(settings).context(if settings.phones == DEFAULT_OUTPUT {
+            t("Windows-Standardausgabe nicht nutzbar. Kopfhörer auswählen.", "Windows default output not usable. Choose headphones.")
+        } else {
             t("Kopfhörer auswählen.", "Choose headphones.")
-        );
-        let _ = device(&settings.phones, false)?;
-        let id = settings
-            .phones
+        })?;
+        let _ = device(&phones.id, false)?;
+        let id = phones
+            .id
             .parse::<cpal::DeviceId>()
             .map_err(|_| anyhow::anyhow!("{}", t("Kopfhörer auswählen.", "Choose headphones.")))?;
-        Ok(id.id().to_owned())
+        Ok((id.id().to_owned(), phones.id.clone()))
     }
 
     pub fn set_monitor(&mut self, devices: &Devices, settings: &Settings, on: bool) -> Result<()> {
@@ -397,7 +408,7 @@ impl Engine {
         self.phones.take();
         self.monitor_fault.store(false, Relaxed);
         if on {
-            let endpoint = Self::headphone_id(devices, settings)?;
+            let (endpoint, heard) = Self::headphone_id(devices, settings)?;
             while self.monitor.pop().is_some() {}
             let pipe = self.monitor.clone();
             let in_rate = self.rate;
@@ -416,6 +427,7 @@ impl Engine {
             )
             .context(t("Kopfhörer nicht verfügbar.", "Headphones not available."))?;
             self.phones = Some(stream);
+            self.heard = heard;
             self.controls.listening.store(true, Relaxed);
         }
         Ok(())
@@ -1085,7 +1097,7 @@ mod tests {
         let mut settings = Settings::default();
         let devices = Devices::scan(&WindowsCables)?;
         devices.suggest(&mut settings);
-        let endpoint = Engine::headphone_id(&devices, &settings)?;
+        let (endpoint, _) = Engine::headphone_id(&devices, &settings)?;
         let fault = Fault::default();
         let callbacks = Arc::new(AtomicU32::new(0));
         let seen = callbacks.clone();

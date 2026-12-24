@@ -768,7 +768,7 @@ impl Studio {
                 .child(icon(glyph, MD, if on { pal().text } else { pal().soft }))
         };
         let mic = self.devices.mics.iter().find(|d| d.id == self.settings.mic);
-        let phones = self.devices.phones.iter().find(|d| d.id == self.settings.phones);
+        let phones = self.devices.headphones(&self.settings);
         let divider = div().w(px(1.)).h_full().flex_none().bg(rgb(pal().boundary));
         row()
             .flex_none()

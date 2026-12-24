@@ -1,6 +1,6 @@
 //! The settings page: navigation on the left, one topic on the right.
 use super::*;
-use crate::routing::{Endpoint, Group, Kind};
+use crate::routing::{DEFAULT_OUTPUT, Endpoint, Group, Kind};
 
 const AUDIO: [Page; 4] = [Page::Mic, Page::Phones, Page::Mix, Page::Sounds];
 const APP: [Page; 5] = [Page::Profiles, Page::Look, Page::General, Page::Help, Page::About];
@@ -265,7 +265,7 @@ impl Studio {
         let mic = || self.devices.mics.iter().find(|d| d.id == self.settings.mic);
         let name = match page {
             Page::Mic => mic().map(Endpoint::short),
-            Page::Phones => self.devices.phones.iter().find(|d| d.id == self.settings.phones).map(Endpoint::short),
+            Page::Phones => self.devices.headphones(&self.settings).map(Endpoint::short),
             Page::Mix if self.settings.direct => mic().map(Endpoint::short),
             Page::Mix => self.devices.route(&self.settings).map(Route::name),
             Page::Look => Some(self.settings.look.theme.name()),
@@ -343,14 +343,19 @@ impl Studio {
     }
 
     pub(super) fn phones_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut list = rows(self.devices.phones.iter().enumerate().map(|(i, d)| {
-            choice_row(("phones-option", i), device_glyph(d), d.short(), "", d.id == self.settings.phones)
-                .on_click(cx.listener(move |s, _, _, cx| s.choose(Page::Phones, i, cx)))
-        }));
-        if list.is_empty() {
-            list.push(self.empty().into_any_element());
+        if self.devices.phones.is_empty() {
+            return vec![self.empty().into_any_element()];
         }
-        list
+        // `choose` counts the Windows default as the first one.
+        let now = self.devices.phones.iter().find(|d| Some(&d.id) == self.devices.default_output.as_ref());
+        let default = choice_row(("phones-option", 0usize), Glyph::Speaker, t("Standardausgabe", "Default output"),
+            now.map_or("", Endpoint::short), self.settings.phones == DEFAULT_OUTPUT);
+        let devices = self.devices.phones.iter().enumerate().map(|(i, d)| {
+            choice_row(("phones-option", i + 1), device_glyph(d), d.short(), "", d.id == self.settings.phones)
+        });
+        rows(std::iter::once(default).chain(devices).enumerate().map(|(i, row)| {
+            row.on_click(cx.listener(move |s, _, _, cx| s.choose(Page::Phones, i, cx)))
+        }))
     }
 
     /// Every microphone in one list. `choose` counts through all of them.
@@ -378,7 +383,7 @@ impl Studio {
         let routes = |id: &'static str, list: &[Route], cx: &mut Context<Self>| {
             rows(list.iter().enumerate().map(|(i, r)| {
                 // Monitor and previews play there. The mix would feed back.
-                let taken = r.capture.is_none() && r.render.id == self.settings.phones;
+                let taken = r.capture.is_none() && self.devices.heard_on(&self.settings, &r.render.id);
                 let detail = if taken {
                     t("Dein Kopfhörer", "Your headphones")
                 } else if r.capture.is_some() {

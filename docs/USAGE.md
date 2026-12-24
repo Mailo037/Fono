@@ -12,7 +12,9 @@
 | **Turn off microphone** | Mutes your voice in the running mix. Clips keep playing. |
 | **Stop mix** | Ends the mixing. In direct mode, other apps hear the original microphone again. |
 
-If a device disconnects, the mix and Monitor continue once the same device is back. **Stop mix** ends the waiting. In direct mode, other apps can hear the original microphone for a few seconds after it returns, even if it is muted in Fono.
+**Default output** at the top of **Settings → Headphones** always plays on the output Windows uses and changes along with it. A virtual cable is never used for this, even if it is the Windows default.
+
+If a device disconnects, the mix and Monitor continue once the same device is back. With **Default output**, Monitor continues on the next output Windows chooses. **Stop mix** ends the waiting. In direct mode, other apps can hear the original microphone for a few seconds after it returns, even if it is muted in Fono.
 
 To mute yourself safely, turn off the microphone on the device or in the target app. To release all audio routes, also stop Monitor and playback, or quit Fono from its icon in the notification area.
 

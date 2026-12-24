@@ -11,7 +11,7 @@ use crate::{
     icons::{Glyph, SYMBOLS, app_icon, icon},
     lang::t,
     market::{self, Sound, Source},
-    routing::{Devices, Dropout, Group, Origin, Playback, Route, Settings, WindowsCables},
+    routing::{DEFAULT_OUTPUT, Devices, Dropout, Group, Origin, Playback, Route, Settings, WindowsCables},
     theme::*,
     tray::{self, Tray},
 };
@@ -533,7 +533,7 @@ fn all_settings() -> Vec<Setting> {
         s(mic, t("Mikrofon wählen", "Choose microphone"), "gerät device eingang input aufnahme headset webcam"),
         s(mic, t("Mikrofon-Lautstärke", "Microphone volume"), "pegel level gain lauter leiser louder"),
         s(mic, t("Mikrofon stumm", "Mute microphone"), "stummschalten mute aus off"),
-        s(phones, t("Kopfhörer wählen", "Choose headphones"), "gerät device ausgang output lautsprecher speaker headset"),
+        s(phones, t("Kopfhörer wählen", "Choose headphones"), "gerät device ausgang output lautsprecher speaker headset standard default windows"),
         s(phones, t("Eigene Stimme hören", "Hear your own voice"), "mithören monitor"),
         s(phones, t("Mithör-Lautstärke", "Monitor volume"), "pegel level kopfhörer headphones"),
         s(phones, t("Testton abspielen", "Play a test sound"), "ping test"),
@@ -659,6 +659,7 @@ impl Studio {
         .detach();
         Self::watch_discord(cx);
         Self::watch_setup(cx);
+        Self::watch_default(cx);
         let (hotkeys, events) = Hotkeys::start();
         cx.spawn(async move |this, cx| {
             while let Ok(key) = events.recv().await {
@@ -1186,6 +1187,44 @@ impl Studio {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         }).detach();
+    }
+
+    /// Notices when Windows changes its default output.
+    fn watch_default(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(known) = this.update(cx, |s, _| s.devices.default_output.clone()) else { break };
+                let devices = cx.background_spawn(async move {
+                    (crate::routing::default_output() != known)
+                        .then(|| Devices::scan(&WindowsCables).ok())
+                        .flatten()
+                }).await;
+                if this.update(cx, |s, cx| s.follow_default(devices, cx)).is_err() {
+                    break;
+                }
+            }
+        }).detach();
+    }
+
+    /// Moves what plays on the headphones along with the Windows default.
+    fn follow_default(&mut self, devices: Option<Devices>, cx: &mut Context<Self>) {
+        if let Some(devices) = devices {
+            self.devices = devices;
+            self.devices.suggest(&mut self.settings);
+            cx.notify();
+        }
+        if self.settings.phones != DEFAULT_OUTPUT {
+            return;
+        }
+        let phones = self.devices.headphones(&self.settings).map(|d| d.id.as_str());
+        let moved = self.engine.as_ref().and_then(Engine::heard).is_some_and(|heard| phones != Some(heard));
+        // The mix may already play on the new output. Starting again reports that.
+        let clash = self.live() && self.devices.validate(&self.settings).is_err();
+        if moved || clash {
+            self.reopen(clash, cx);
+            cx.notify();
+        }
     }
 
     async fn look(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> anyhow::Result<()> {
@@ -1830,10 +1869,17 @@ impl Studio {
                 self.settings.mic.clone_from(&mic.id);
                 live |= self.settings.direct && self.settings.manual_live;
             }
-            Page::Phones => self
-                .settings
-                .phones
-                .clone_from(&self.devices.phones[index].id),
+            // The list starts with the Windows default.
+            Page::Phones => {
+                let id = match index.checked_sub(1) {
+                    None => DEFAULT_OUTPUT,
+                    Some(i) => match self.devices.phones.get(i) {
+                        Some(d) => &d.id,
+                        None => return,
+                    },
+                };
+                self.settings.phones = id.to_owned();
+            }
             // The mix output is chosen through `choose_way`.
             _ => return,
         }
@@ -2524,22 +2570,28 @@ impl Studio {
     /// Reopens what runs if the microphone or headphones are now different ones.
     fn follow_devices(&mut self, (mic, phones): (String, String), cx: &mut Context<Self>) {
         let (mic, phones) = (mic != self.settings.mic, phones != self.settings.phones);
-        if !mic && !phones {
-            return;
+        if mic || phones {
+            self.reopen(mic, cx);
         }
+    }
+
+    /// Opens the headphones again, and with `all` the microphone and the mix too.
+    fn reopen(&mut self, all: bool, cx: &mut Context<Self>) {
         let waiting = std::mem::take(&mut self.waiting);
         let live = self.live() || waiting.mix;
         self.monitor |= waiting.monitor;
-        let monitor = self.monitor;
-        if !live && !monitor {
+        // The voice test in the setup does not come back by itself.
+        let monitor = self.monitor && !self.test_monitor;
+        if !live && !self.monitor {
             self.stop();
             return;
         }
-        if mic || waiting.any() {
+        if all || waiting.any() {
             self.start(live, cx);
         } else {
             self.apply_monitor();
         }
+        self.test_monitor &= self.monitor;
         // A device that is not there yet is awaited like after a disconnect.
         self.keep_waiting(Dropout { mix: live, monitor }, cx);
     }

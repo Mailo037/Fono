@@ -139,10 +139,21 @@ impl RoutingProvider for WindowsCables {
     }
 }
 
+/// In place of a device ID in `Settings::phones`: whatever output Windows uses.
+pub const DEFAULT_OUTPUT: &str = "default";
+
+/// The output Windows uses right now.
+pub fn default_output() -> Option<String> {
+    let device = cpal::default_host().default_output_device()?;
+    device.id().ok().map(|id| id.to_string())
+}
+
 #[derive(Default)]
 pub struct Devices {
     pub mics: Vec<Endpoint>,
     pub phones: Vec<Endpoint>,
+    /// The output Windows uses. It may be one that is not offered as headphones.
+    pub default_output: Option<String>,
     /// Complete cables. Only these are ever suggested.
     pub routes: Vec<Route>,
     /// Every other output. The mix plays there, but Discord cannot pick it as an input.
@@ -188,6 +199,7 @@ pub struct Settings {
     pub first_run: bool,
     pub show_guide: bool,
     pub mic: String,
+    /// A device ID or `DEFAULT_OUTPUT`.
     pub phones: String,
     pub direct: bool,
     pub route: Option<Pair>,
@@ -768,7 +780,7 @@ impl Dropout {
             mix: self.mix && devices.validate(settings).is_ok(),
             monitor: self.monitor
                 && devices.mics.iter().any(|d| d.id == settings.mic)
-                && devices.phones.iter().any(|d| d.id == settings.phones),
+                && devices.headphones(settings).is_some(),
         }
     }
 }
@@ -778,6 +790,17 @@ impl Devices {
         self.mics
             .iter()
             .filter(move |mic| !direct || mic.physical())
+    }
+
+    /// The headphones in use, if they are there.
+    pub fn headphones(&self, s: &Settings) -> Option<&Endpoint> {
+        let id = if s.phones == DEFAULT_OUTPUT { self.default_output.as_ref()? } else { &s.phones };
+        self.phones.iter().find(|d| d.id == *id)
+    }
+
+    /// Whether Monitor and previews play on this output.
+    pub fn heard_on(&self, s: &Settings, output: &str) -> bool {
+        s.phones == output || self.headphones(s).is_some_and(|d| d.id == output)
     }
 
     pub fn scan(provider: &dyn RoutingProvider) -> Result<Self> {
@@ -808,8 +831,8 @@ impl Devices {
             })
             .collect();
         let routes = provider.discover(&endpoints);
-        let available = |input: bool, default: Option<cpal::Device>| {
-            let id = default.and_then(|d| d.id().ok()).map(|id| id.to_string());
+        let default_output = default_output();
+        let available = |input: bool, id: Option<String>| {
             let mut devices: Vec<_> = endpoints
                 .iter()
                 .filter(|d| {
@@ -834,8 +857,9 @@ impl Devices {
         outputs.sort_by_key(|r| (!r.render.physical(), r.label.clone()));
         Ok(Self {
             outputs,
-            mics: available(true, host.default_input_device()),
-            phones: available(false, host.default_output_device()),
+            mics: available(true, host.default_input_device().and_then(|d| d.id().ok()).map(|id| id.to_string())),
+            phones: available(false, default_output.clone()),
+            default_output,
             routes,
         })
     }
@@ -904,7 +928,7 @@ impl Devices {
         ensure!(
             !looped
                 && route.capture.as_ref().is_none_or(|c| s.mic != c.id)
-                && s.phones != route.render.id,
+                && !self.heard_on(s, &route.render.id),
             crate::lang::t("Rückkopplung verhindert. Geräte prüfen.", "Feedback prevented. Check the devices.")
         );
         Ok(())
@@ -1074,12 +1098,11 @@ mod tests {
     fn persisted_pair_never_falls_back_to_another_cable() {
         let mut d = Devices {
             mics: vec![endpoint("Mic", true)],
-            phones: vec![],
             routes: WindowsCables.discover(&[
                 endpoint("Line 1 (Virtual Audio Cable)", true),
                 endpoint("Line 1 (Virtual Audio Cable)", false),
             ]),
-            outputs: vec![],
+            ..Default::default()
         };
         let mut s = Settings::default();
         d.suggest(&mut s);
@@ -1123,6 +1146,43 @@ mod tests {
         assert!(d.validate(&s).is_ok());
         s.mic = d.mics[1].id.clone();
         assert!(d.validate(&s).is_err());
+    }
+
+    #[test]
+    fn default_output_follows_windows() {
+        let (usb, screen) = (endpoint("USB", false), endpoint("Monitor", false));
+        let mut d = Devices {
+            mics: vec![endpoint("Mic", true)],
+            phones: vec![usb.clone(), screen.clone()],
+            outputs: vec![Route { label: "Monitor".into(), render: screen.clone(), capture: None }],
+            default_output: Some(usb.id.clone()),
+            ..Default::default()
+        };
+        let mut s = Settings { phones: DEFAULT_OUTPUT.into(), route: Some(d.outputs[0].pair()), ..Default::default() };
+        d.suggest(&mut s);
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(s.phones, DEFAULT_OUTPUT);
+        let both = Dropout { mix: true, monitor: true };
+        assert_eq!(d.headphones(&s).unwrap().id, usb.id);
+        assert_eq!(both.ready(&d, &s), both);
+
+        // Windows changes to the output that already plays the mix.
+        d.default_output = Some(screen.id.clone());
+        assert_eq!(d.headphones(&s).unwrap().id, screen.id);
+        assert!(d.heard_on(&s, &screen.id) && !d.heard_on(&s, &usb.id));
+        assert!(d.validate(&s).is_err());
+        // A chosen device stays.
+        s.phones = usb.id.clone();
+        assert_eq!(d.headphones(&s).unwrap().id, usb.id);
+        assert!(d.validate(&s).is_ok());
+
+        // Never into a cable, even if Windows plays there.
+        s.phones = DEFAULT_OUTPUT.into();
+        for output in [None, Some("CABLE Input".to_string())] {
+            d.default_output = output;
+            assert!(d.headphones(&s).is_none());
+            assert_eq!(both.ready(&d, &s), Dropout { mix: true, monitor: false });
+        }
     }
 
     #[test]
@@ -1177,7 +1237,7 @@ mod tests {
             mics: vec![endpoint("Mic", true)],
             phones: vec![endpoint("USB", false)],
             routes: WindowsCables.discover(&cable),
-            outputs: vec![],
+            ..Default::default()
         };
         let mut s = Settings::default();
         d.suggest(&mut s);
