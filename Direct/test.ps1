@@ -43,3 +43,5 @@ try {
     $env:PSModulePath=$modules
     if (Test-Path -LiteralPath $root) {Remove-Item -LiteralPath $root -Recurse -Force}
 }
+# The blocked script above leaves its exit code behind. CI would take it for a failure.
+$global:LASTEXITCODE=0
