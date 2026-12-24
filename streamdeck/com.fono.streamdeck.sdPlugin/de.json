@@ -1,0 +1,49 @@
+{
+  "Name": "Fono",
+  "Category": "Fono",
+  "Description": "Fono vom Stream Deck steuern. Die Tasten zeigen live, was Fono gerade macht.",
+  "com.fono.streamdeck.mix": {
+    "Name": "Mix",
+    "Tooltip": "Fono-Mix an oder aus. Die Taste zeigt, ob er läuft."
+  },
+  "com.fono.streamdeck.mute": {
+    "Name": "Mikrofon",
+    "Tooltip": "Mikrofon stumm oder an. Die Taste zeigt, ob es stumm ist."
+  },
+  "com.fono.streamdeck.monitor": {
+    "Name": "Mithören",
+    "Tooltip": "Selbst hören an oder aus. Die Taste zeigt, ob es an ist."
+  },
+  "com.fono.streamdeck.clip": {
+    "Name": "Clip",
+    "Tooltip": "Einen Clip abspielen. Die Taste zeigt, wenn er läuft."
+  },
+  "com.fono.streamdeck.stop": {
+    "Name": "Alles stoppen",
+    "Tooltip": "Alle Clips stoppen."
+  },
+  "com.fono.streamdeck.mix_on": {
+    "Name": "Mix starten",
+    "Tooltip": "Fono-Mix starten"
+  },
+  "com.fono.streamdeck.mix_off": {
+    "Name": "Mix stoppen",
+    "Tooltip": "Fono-Mix stoppen"
+  },
+  "com.fono.streamdeck.mute_on": {
+    "Name": "Mikrofon stumm",
+    "Tooltip": "Fono-Mikrofon stummschalten"
+  },
+  "com.fono.streamdeck.mute_off": {
+    "Name": "Mikrofon an",
+    "Tooltip": "Fono-Mikrofon einschalten"
+  },
+  "com.fono.streamdeck.monitor_on": {
+    "Name": "Mithören an",
+    "Tooltip": "Fono-Monitor einschalten"
+  },
+  "com.fono.streamdeck.monitor_off": {
+    "Name": "Mithören aus",
+    "Tooltip": "Fono-Monitor ausschalten"
+  }
+}

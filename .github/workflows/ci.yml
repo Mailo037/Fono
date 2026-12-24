@@ -30,6 +30,6 @@ jobs:
             target
           key: windows-test-${{ hashFiles('build.ps1', 'Cargo.toml', 'Cargo.lock', 'Direct/Cargo.toml', 'Direct/Cargo.lock') }}
           restore-keys: windows-test-
-      - name: App und Mikrofoneffekt testen
+      - name: Test app and microphone effect
         shell: pwsh
         run: ./build.ps1 -Test

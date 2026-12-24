@@ -3,7 +3,7 @@ fn main() {
     winresource::WindowsResource::new()
         .set_icon("assets/fono.ico")
         .set("ProductName", "Fono")
-        .set("FileDescription", "Fono – Mikrofon und Soundboard")
+        .set("FileDescription", "Fono – Microphone and soundboard")
         .compile()
         .expect("Windows-Ressourcen");
 }

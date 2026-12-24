@@ -67,7 +67,7 @@ impl Mapping {
     pub fn open(path: &str) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         if file.metadata()?.len() != SIZE as u64 {
-            return Err(io::Error::other("Falsche Puffergröße"));
+            return Err(io::Error::other("Wrong buffer size"));
         }
         unsafe {
             let handle = CreateFileMappingW(

@@ -8,6 +8,14 @@ You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SD
 .\build.ps1 -Installer
 ```
 
+## Setup clips
+
+`assets/steps` holds one silent clip per setup step in German and English. `src/film.rs` builds them into the app, so they also play offline. Record new ones in Windows Sandbox, never on a computer with private device names. Fono, Windows and Equalizer APO must show the language of the clip. Crop to 680 × 360 and encode with ffmpeg:
+
+```powershell
+ffmpeg -i mic.mkv -vf "fps=10" -c:v libwebp_anim -quality 70 -compression_level 5 -loop 0 -an assets\steps\mic-en.webp
+```
+
 ## Prepare single tests
 
 The normal test run checks the app and VST effect without audio devices. For the optional tests, select the local toolchain in PowerShell 7 in the project folder after the first build. These commands do not open any devices yet.

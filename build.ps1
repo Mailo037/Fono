@@ -15,12 +15,12 @@ try {
     if ($Plugin) {
         $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
         $pluginPath = Join-Path $PSScriptRoot 'streamdeck\com.fono.streamdeck.sdPlugin'
-        if (!(Test-Path -LiteralPath (Join-Path $pluginPath 'package.json'))) { throw 'Stream-Deck-Plugin fehlt.' }
+        if (!(Test-Path -LiteralPath (Join-Path $pluginPath 'package.json'))) { throw 'Stream Deck plugin is missing.' }
         # Run npm inside the plugin folder: some npm versions ignore --prefix for package.json.
         Push-Location -LiteralPath $pluginPath
         try {
             npm ci --omit=dev
-            if ($LASTEXITCODE) { throw 'Stream-Deck-Abhängigkeiten konnten nicht installiert werden.' }
+            if ($LASTEXITCODE) { throw 'Could not install the Stream Deck dependencies.' }
         } finally {
             Pop-Location
         }
@@ -28,16 +28,16 @@ try {
         $archive = Join-Path $PSScriptRoot "dist\Fono-$version.streamDeckPlugin"
         if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
         Compress-Archive -Path $pluginPath -DestinationPath $archive -Force
-        Write-Host "Stream-Deck-Plugin: $archive"
+        Write-Host "Stream Deck plugin: $archive"
         return
     }
     $compiler = Join-Path $env:RUSTUP_HOME "toolchains\$env:RUSTUP_TOOLCHAIN\bin\rustc.exe"
     if (!(Test-Path -LiteralPath $compiler)) {
         if ((Get-Item -LiteralPath $PSScriptRoot).PSDrive.Free -lt 12GB) {
-            throw 'Für den lokalen Build werden 12 GiB freier Platz empfohlen.'
+            throw 'The local build needs about 12 GiB of free space.'
         }
         rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
-        if ($LASTEXITCODE) {throw 'Lokales Rust-Setup fehlgeschlagen.'}
+        if ($LASTEXITCODE) {throw 'Local Rust setup failed.'}
     }
     if ($Installer) {
         $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=FonoBuild"
@@ -45,16 +45,17 @@ try {
     } else {
         cargo build --locked -j 3
     }
-    if ($LASTEXITCODE) {throw 'Build fehlgeschlagen.'}
+    if ($LASTEXITCODE) {throw 'Build failed.'}
     if ($Test) {
         cargo test --locked -j 3
-        if ($LASTEXITCODE) {throw 'Tests fehlgeschlagen.'}
+        if ($LASTEXITCODE) {throw 'Tests failed.'}
         cargo test --locked -j 3 --manifest-path direct\Cargo.toml --target-dir target\direct
-        if ($LASTEXITCODE) {throw 'Effekttest fehlgeschlagen.'}
+        if ($LASTEXITCODE) {throw 'Effect tests failed.'}
+        & (Join-Path $PSScriptRoot 'Direct\test.ps1')
     }
     if ($Preview -or $Installer) {
         cargo rustc --locked -j 3 --release --lib --crate-type cdylib --manifest-path Direct\Cargo.toml --target-dir target\direct -- -C target-feature=+crt-static
-        if ($LASTEXITCODE) {throw 'Mikrofoneffekt nicht gebaut.'}
+        if ($LASTEXITCODE) {throw 'Microphone effect not built.'}
         $stage = if ($Installer) { 'target\package\Direct' } else { 'target\debug\Direct' }
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
         $dll = Join-Path $stage 'FonoDirect.dll'
@@ -68,7 +69,7 @@ try {
             $runtime = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' |
                 Sort-Object { (Get-Item -LiteralPath $_).VersionInfo.FileVersionRaw } -Descending |
                 Select-Object -First 1
-            if (!$runtime) { throw 'Weiterverteilbare Visual C++ Laufzeit für x64 fehlt.' }
+            if (!$runtime) { throw 'Redistributable Visual C++ runtime for x64 is missing.' }
             Copy-Item -LiteralPath $runtime -Destination 'target\package\vcruntime140.dll' -Force
             # MSVC embeds absolute __FILE__ strings in native dependencies.
             # Redact only the build profile prefix, preserving both string lengths.
@@ -80,17 +81,17 @@ try {
                 $prefix = $latin.GetString($encoding.GetBytes($HOME + '\'))
                 $replacement = $latin.GetString($encoding.GetBytes($neutral + '\'))
                 if ($prefix.Length -ne $replacement.Length -and $image.Contains($prefix)) {
-                    throw 'Build in einem ASCII-Benutzerpfad erforderlich.'
+                    throw 'Build in a user path with ASCII characters only.'
                 }
                 $image = $image.Replace($prefix, $replacement)
             }
             [IO.File]::WriteAllBytes((Join-Path $PWD 'target\package\Fono.exe'), $latin.GetBytes($image))
             $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "$([Environment]::GetFolderPath('ProgramFilesX86'))\Inno Setup 6\ISCC.exe") |
                 Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-            if (!$iscc) {throw 'Inno Setup 6 fehlt.'}
+            if (!$iscc) {throw 'Inno Setup 6 is missing.'}
             $version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
             & $iscc /Q "/DVersion=$version" installer\Fono.iss
-            if ($LASTEXITCODE) {throw 'Installer nicht gebaut.'}
+            if ($LASTEXITCODE) {throw 'Installer not built.'}
             $name = "Fono-$version-Setup-x64.exe"
             $hash = (Get-FileHash -LiteralPath "dist\$name").Hash.ToLowerInvariant()
             "$hash  $name" | Set-Content -LiteralPath "dist\$name.sha256" -Encoding ascii

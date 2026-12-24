@@ -41,7 +41,7 @@ Fono is a Windows app for microphone, monitoring, voice effects and soundboard. 
 ## Working on the code
 
 - Rust 2024, GPUI 0.3 and CPAL/WASAPI. State is in `src/ui.rs`, the view in `src/ui/view.rs`. Build the interface according to [design.md](design.md), with values from `src/theme.rs` and icons from `src/icons.rs`.
-- Keep visible text short, in German and English, with `t("Deutsch", "English")` from `src/lang.rs`. Write documentation in English. Keep README.md to what Fono does; how-to content goes in the guides above.
+- Keep visible text short, in German and English, with `t("Deutsch", "English")` from `src/lang.rs`. Write documentation, [CHANGELOG.md](CHANGELOG.md), release notes, commit messages, and the messages of scripts and workflows in English. The setup clips in `assets/steps` exist in both languages, see the [development guide](docs/DEVELOPMENT.md). Keep README.md to what Fono does; how-to content goes in the guides above.
 - `src/market.rs` loads data from uwupad.me and Myinstants. Previews only through `engine::Preview` on the headphones, never into the microphone.
 - `src/mix.rs` mixes, `src/engine.rs` manages streams, `src/routing.rs` devices and settings. `src/hotkeys.rs` registers Windows shortcuts, `src/update.rs` checks releases.
 - `Direct/` contains the separate Cargo project for the microphone effect and the setup scripts. After changes to `src/bus.rs`, `src/voice.rs` or `Direct/plugin.rs`, tell the user to click **Update** once in Fono and confirm the Windows prompt.

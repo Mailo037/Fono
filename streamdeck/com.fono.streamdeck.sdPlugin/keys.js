@@ -16,7 +16,7 @@ const glyph = {
   stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
 };
 
-let german = true;
+let german = false;
 const t = (de, en) => (german ? de : en);
 
 function escape(text) {
@@ -127,7 +127,7 @@ function render(kind, mode, settings, state, custom) {
 }
 
 function language(code) {
-  german = !code || String(code).toLowerCase().startsWith('de');
+  german = String(code || '').toLowerCase().startsWith('de');
 }
 
 module.exports = {render, language, lines};

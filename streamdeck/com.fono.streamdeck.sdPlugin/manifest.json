@@ -1,8 +1,8 @@
 {
   "Name": "Fono",
-  "Version": "0.4.0",
+  "Version": "0.4.1",
   "Author": "Fono",
-  "Description": "Fono vom Stream Deck steuern. Die Tasten zeigen live, was Fono gerade macht.",
+  "Description": "Control Fono from your Stream Deck. The keys show live what Fono is doing.",
   "Icon": "images/fono",
   "CodePath": "index.js",
   "Nodejs": {
@@ -26,7 +26,7 @@
       "Name": "Mix",
       "UUID": "com.fono.streamdeck.mix",
       "Icon": "images/mix",
-      "Tooltip": "Fono-Mix an oder aus. Die Taste zeigt, ob er läuft.",
+      "Tooltip": "Starts or stops the Fono mix. The key shows whether it runs.",
       "PropertyInspectorPath": "mode.html",
       "States": [
         {
@@ -41,10 +41,10 @@
       ]
     },
     {
-      "Name": "Mikrofon",
+      "Name": "Microphone",
       "UUID": "com.fono.streamdeck.mute",
       "Icon": "images/mute",
-      "Tooltip": "Mikrofon stumm oder an. Die Taste zeigt, ob es stumm ist.",
+      "Tooltip": "Mutes or unmutes the microphone. The key shows whether it is muted.",
       "PropertyInspectorPath": "mode.html",
       "States": [
         {
@@ -59,10 +59,10 @@
       ]
     },
     {
-      "Name": "Mithören",
+      "Name": "Monitor",
       "UUID": "com.fono.streamdeck.monitor",
       "Icon": "images/monitor",
-      "Tooltip": "Selbst hören an oder aus. Die Taste zeigt, ob es an ist.",
+      "Tooltip": "Turns headphone monitoring on or off. The key shows whether it is on.",
       "PropertyInspectorPath": "mode.html",
       "States": [
         {
@@ -80,7 +80,7 @@
       "Name": "Clip",
       "UUID": "com.fono.streamdeck.clip",
       "Icon": "images/clip",
-      "Tooltip": "Einen Clip abspielen. Die Taste zeigt, wenn er läuft.",
+      "Tooltip": "Plays a clip. The key shows when it is playing.",
       "PropertyInspectorPath": "pi.html",
       "States": [
         {
@@ -95,10 +95,10 @@
       ]
     },
     {
-      "Name": "Alles stoppen",
+      "Name": "Stop all",
       "UUID": "com.fono.streamdeck.stop",
       "Icon": "images/stop",
-      "Tooltip": "Alle Clips stoppen.",
+      "Tooltip": "Stops all clips.",
       "States": [
         {
           "Image": "images/key-stop",
@@ -112,10 +112,10 @@
       ]
     },
     {
-      "Name": "Mix starten",
+      "Name": "Start mix",
       "UUID": "com.fono.streamdeck.mix_on",
       "Icon": "images/mix_on",
-      "Tooltip": "Fono-Mix starten",
+      "Tooltip": "Starts the Fono mix",
       "VisibleInActionsList": false,
       "States": [
         {
@@ -130,10 +130,10 @@
       ]
     },
     {
-      "Name": "Mix stoppen",
+      "Name": "Stop mix",
       "UUID": "com.fono.streamdeck.mix_off",
       "Icon": "images/mix_off",
-      "Tooltip": "Fono-Mix stoppen",
+      "Tooltip": "Stops the Fono mix",
       "VisibleInActionsList": false,
       "States": [
         {
@@ -148,10 +148,10 @@
       ]
     },
     {
-      "Name": "Mikrofon stumm",
+      "Name": "Mute microphone",
       "UUID": "com.fono.streamdeck.mute_on",
       "Icon": "images/mute_on",
-      "Tooltip": "Fono-Mikrofon stummschalten",
+      "Tooltip": "Mutes the Fono microphone",
       "VisibleInActionsList": false,
       "States": [
         {
@@ -166,10 +166,10 @@
       ]
     },
     {
-      "Name": "Mikrofon an",
+      "Name": "Unmute microphone",
       "UUID": "com.fono.streamdeck.mute_off",
       "Icon": "images/mute_off",
-      "Tooltip": "Fono-Mikrofon einschalten",
+      "Tooltip": "Unmutes the Fono microphone",
       "VisibleInActionsList": false,
       "States": [
         {
@@ -184,10 +184,10 @@
       ]
     },
     {
-      "Name": "Mithören an",
+      "Name": "Monitor on",
       "UUID": "com.fono.streamdeck.monitor_on",
       "Icon": "images/monitor_on",
-      "Tooltip": "Fono-Monitor einschalten",
+      "Tooltip": "Turns the Fono monitor on",
       "VisibleInActionsList": false,
       "States": [
         {
@@ -202,10 +202,10 @@
       ]
     },
     {
-      "Name": "Mithören aus",
+      "Name": "Monitor off",
       "UUID": "com.fono.streamdeck.monitor_off",
       "Icon": "images/monitor_off",
-      "Tooltip": "Fono-Monitor ausschalten",
+      "Tooltip": "Turns the Fono monitor off",
       "VisibleInActionsList": false,
       "States": [
         {

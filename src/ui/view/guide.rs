@@ -326,22 +326,35 @@ impl Studio {
     pub(super) fn route_steps(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut steps = vec![];
         // `done` is None while Fono has not looked yet.
-        let mut add = |done: Option<bool>, heading: String, text: &'static str, action: Option<AnyElement>| {
+        let mut add = |done: Option<bool>, heading: String, text: &'static str, film: Option<Film>, control: Option<AnyElement>, cx: &mut Context<Self>| {
             let mark = if done == Some(true) {
                 center().size(px(KEY)).flex_none().rounded(px(RAD_SM)).bg(rgb(pal().accent))
                     .child(icon(Glyph::Check, SM, pal().ink))
             } else {
                 number(steps.len() + 1)
             };
-            steps.push(row().flex_none().gap(px(SM)).pr(px(XS))
+            let line = row().flex_none().gap(px(SM)).pr(px(XS))
                 .child(note(mark, heading, text).flex_1().min_w_0())
-                .map(|r| match (action, done) {
-                    (Some(action), _) => r.child(action),
+                .when_some(film, |r, film| r.child(self.film_button(film, cx)))
+                .map(|r| match (control, done) {
+                    (Some(control), _) => r.child(control),
                     (None, Some(true)) => r.child(label(t("Erledigt", "Done")).flex_none()),
                     (None, Some(false)) => r.child(label(t("Offen", "To do")).flex_none()),
                     (None, None) => r,
-                })
-                .into_any_element());
+                });
+            let showing = self.film.as_ref().filter(|f| Some(f.film) == film);
+            steps.push(match showing {
+                Some(showing) => col().flex_none().child(line).child(
+                    div().p(px(XS)).child({
+                        let screen = div().w_full().rounded(px(RAD_SM)).overflow_hidden().bg(rgb(pal().base))
+                            .aspect_ratio(showing.shape);
+                        match &showing.picture {
+                            Some(picture) => screen.child(img(picture.clone()).size_full()),
+                            None => screen,
+                        }
+                    })).into_any_element(),
+                None => line.into_any_element(),
+            });
         };
         let report = self.report.as_ref();
         let live = self.live() && !self.engine.as_ref().is_some_and(Engine::connecting);
@@ -352,7 +365,7 @@ impl Studio {
             } else {
                 t("Version 1.4.2 schaltet den Schutz der Windows-Audiodienste (Protected AudioDG) systemweit aus, bis du sie deinstallierst. Das kann geschützte Medien betreffen. Sichere vorhandene Filter.",
                   "Version 1.4.2 turns off the protection of Windows audio (Protected AudioDG) system-wide until you uninstall it. This may affect protected media. Back up existing filters.")
-            }, (apo == Some(false)).then(|| self.apo_download(cx).into_any_element()));
+            }, (apo != Some(true)).then_some(Film::Apo), (apo == Some(false)).then(|| self.apo_download(cx).into_any_element()), cx);
             let ready = report.map(|r| r.mic && r.effect == Effect::Ready);
             let old = report.is_some_and(|r| r.mic && r.effect == Effect::Old);
             add(ready, t("Mikrofon einrichten", "Set up your mic").into(), if ready == Some(true) {
@@ -363,7 +376,7 @@ impl Studio {
             } else {
                 t("Bestätige die Windows-Abfrage. Wähle im Device Selector unter „Aufnahmegeräte“ nur dein Mikrofon.",
                   "Confirm the Windows prompt. In the Device Selector, choose only your mic under Capture devices.")
-            }, (apo == Some(true) && ready == Some(false)).then(|| {
+            }, (ready != Some(true) && !old).then_some(Film::Mic), (apo == Some(true) && ready == Some(false)).then(|| {
                 action("setup-mic")
                     .child(if self.setting_up {
                         t("Warte …", "Wait …")
@@ -374,7 +387,7 @@ impl Studio {
                     })
                     .on_click(cx.listener(|s, _, _, cx| s.setup_direct(cx)))
                     .into_any_element()
-            }));
+            }), cx);
             add(report.map(|r| r.discord), t("In Discord dasselbe Mikrofon wählen", "Choose the same mic in Discord").into(),
                 if report.is_some_and(|r| r.discord) {
                     t("Discord nutzt es gerade. „Systemeingabeverarbeitung umgehen“ muss dort aus sein.",
@@ -382,12 +395,12 @@ impl Studio {
                 } else {
                     t("Unter „Sprache & Video“. Schalte dort „Systemeingabeverarbeitung umgehen“ aus. Fono erkennt es, sobald der Mikrofontest oder ein Anruf läuft.",
                       "Under Voice & Video. Turn off Bypass System Audio Input Processing there. Fono notices once the mic test or a call is running.")
-                }, None);
+                }, None, None, cx);
             add(Some(live), t("Mix starten", "Start the mix").into(), if live {
                 t("Der Mix läuft und der Mikrofoneffekt antwortet.", "The mix is running and the microphone effect responds.")
             } else {
                 t("Klick im Mischpult auf „Mix starten“.", "Click Start mix on the desk.")
-            }, None);
+            }, (!live).then_some(Film::Mix), None, cx);
         } else {
             let route = self.devices.route(&self.settings).filter(|_| self.cable_chosen());
             let name = route.map_or("CABLE Output", Route::name);
@@ -395,7 +408,7 @@ impl Studio {
                 t("Ist installiert, beide Enden sind aktiv.", "Is installed, both ends are active.")
             } else {
                 t("Nicht gefunden. Beide Enden müssen in Windows aktiv sein.", "Not found. Both ends must be active in Windows.")
-            }, route.is_none().then(|| self.cable_download(cx).into_any_element()));
+            }, None, route.is_none().then(|| self.cable_download(cx).into_any_element()), cx);
             add(report.map(|r| r.discord), if crate::lang::english() {
                 format!("In Discord, choose “{name}” as input device")
             } else {
@@ -405,19 +418,27 @@ impl Studio {
             } else {
                 t("Unter „Sprache & Video“. Fono erkennt es, sobald der Mikrofontest oder ein Anruf läuft.",
                   "Under Voice & Video. Fono notices once the mic test or a call is running.")
-            }, None);
+            }, None, None, cx);
             add(Some(live), t("Mix starten", "Start the mix").into(), if live {
                 t("Der Mix läuft.", "The mix is running.")
             } else if self.settings.auto_discord {
                 t("Das macht die Discord-Automatik, sobald Discord das Kabel nutzt.", "Discord auto does this once Discord uses the cable.")
             } else {
                 t("Klick im Mischpult auf „Mix starten“.", "Click Start mix on the desk.")
-            }, None);
+            }, (!live).then_some(Film::Mix), None, cx);
         }
         steps.push(setting(t("Zum Schluss", "Finally"),
             t("Im Mikrofontest von Discord erst sprechen, dann einen Sound abspielen.", "In Discord’s mic test, speak first, then play a sound."),
             self.check_button(cx)).into_any_element());
         steps
+    }
+
+    fn film_button(&self, film: Film, cx: &mut Context<Self>) -> Stateful<Div> {
+        let playing = self.film.as_ref().is_some_and(|f| f.film == film);
+        button(("film", film as usize))
+            .child(icon(if playing { Glyph::Stop } else { Glyph::Play }, SM, pal().light))
+            .child(if playing { t("Schließen", "Close") } else { "Video" })
+            .on_click(cx.listener(move |s, _, _, cx| s.toggle_film(film, cx)))
     }
 
     pub(super) fn check_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {

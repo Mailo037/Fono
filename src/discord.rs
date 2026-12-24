@@ -104,7 +104,7 @@ pub fn using_cable(capture: &str) -> bool {
 pub fn another_capture_client(capture: &str) -> anyhow::Result<bool> {
     let id = capture
         .parse::<cpal::DeviceId>()
-        .map_err(|_| anyhow::anyhow!("Geräte-ID fehlt"))?;
+        .map_err(|_| anyhow::anyhow!("Device ID missing"))?;
     Ok(active_capture(id.id(), |pid| pid != std::process::id())?)
 }
 
