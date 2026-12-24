@@ -24,9 +24,11 @@ Click the device in the **Discord** part to open **Settings → Mix output**. It
 
 ## 2A. Directly through your microphone
 
+In Fono, **Video** next to a step shows it as a short clip in the language of the app.
+
 **Before installing** – The official unsigned installer of [Equalizer APO 1.4.2](https://sourceforge.net/projects/equalizerapo/files/1.4.2/) turns off the protection of the Windows audio process (Protected AudioDG) system-wide. This can affect protected media. The change stays after you close Fono. Uninstalling Equalizer APO the normal way removes the setting. Back up any existing filters. Fono does not overwrite anyone else's main configuration.
 
-1. Install Equalizer APO separately. In Fono, choose your physical microphone at the top and under **Settings → Mix output** the same microphone under **Straight into the mic**. Both rows then show the same device name.
+1. Install Equalizer APO separately. Its installer ends with the **Device Selector**. Tick your microphone under **Capture devices** there and restart Windows if asked. In Fono, choose your physical microphone at the top and under **Settings → Mix output** the same microphone under **Straight into the mic**. Both rows then show the same device name.
 2. If **Set up** appears, click it and confirm the Windows prompt for Fono Direct. The app itself runs with normal user rights.
 3. If the **Device Selector** appears, tick only the physical microphones you want under **Capture devices**. Leave playback devices and virtual cables unticked. Confirm with **OK**, wait for the device test and close the dialogs. Sound may drop out briefly.
 4. Click **Start mix** if needed. **Live · Direct** means the microphone effect is responding. In Discord, choose the same physical microphone under **Voice & Video → Input Device**. Turn off **Bypass System Audio Input Processing**.

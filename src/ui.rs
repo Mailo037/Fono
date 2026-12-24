@@ -6,6 +6,7 @@ use crate::{
     control::Command as ControlCommand,
     edit::{self, Caret},
     engine::{Engine, Preview},
+    film::Film,
     hotkeys::{Hotkeys, Shortcut},
     icons::{Glyph, SYMBOLS, app_icon, icon},
     lang::t,
@@ -24,6 +25,14 @@ use std::{
 };
 
 mod view;
+
+/// A clip that is playing. Dropping it ends the playback.
+struct Showing {
+    film: Film,
+    shape: f32,
+    picture: Option<Arc<RenderImage>>,
+    _play: Task<()>,
+}
 
 /// A page of the settings.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -491,6 +500,8 @@ pub struct Studio {
     report: Option<Report>,
     /// The user asked for a check, so the button shows it.
     checking: bool,
+    /// The clip that shows how a step works.
+    film: Option<Showing>,
     /// What Windows starts at sign-in, as of opening the settings.
     autostart: autostart::State,
     tray: Option<Tray>,
@@ -733,6 +744,7 @@ impl Studio {
             dropping: None,
             report: None,
             checking: false,
+            film: None,
             autostart: autostart::state(),
             tray,
         };
@@ -1110,6 +1122,51 @@ impl Studio {
         true
     }
 
+    fn toggle_film(&mut self, film: Film, cx: &mut Context<Self>) {
+        let again = self.film.as_ref().is_some_and(|f| f.film == film);
+        self.stop_film(cx);
+        if again {
+            return;
+        }
+        let Some(mut reel) = film.open(crate::lang::english()) else { return };
+        let shape = reel.shape();
+        let play = cx.spawn(async move |this, cx| {
+            loop {
+                let (next, back) = cx.background_spawn(async move { (reel.next(), reel) }).await;
+                reel = back;
+                let Some((picture, stay)) = next else { break };
+                let picture = Arc::new(RenderImage::new(vec![image::Frame::new(picture)]));
+                let shown = this.update(cx, |s, cx| {
+                    // Without a viewer the clip ends instead of using the processor.
+                    if !s.shows_steps() {
+                        s.stop_film(cx);
+                        return false;
+                    }
+                    if let Some(old) = s.film.as_mut().and_then(|f| f.picture.replace(picture)) {
+                        cx.drop_image(old, None);
+                    }
+                    cx.notify();
+                    true
+                });
+                if !shown.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(stay)).await;
+            }
+        });
+        self.film = Some(Showing { film, shape, picture: None, _play: play });
+        cx.notify();
+    }
+
+    fn stop_film(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.film.take() {
+            if let Some(picture) = old.picture {
+                cx.drop_image(picture, None);
+            }
+            cx.notify();
+        }
+    }
+
     /// The steps for Discord are on screen.
     fn shows_steps(&self) -> bool {
         self.visible && match self.menu {
@@ -1276,7 +1333,8 @@ impl Studio {
                     let shell = PathBuf::from(std::env::var_os("SystemRoot")?)
                         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
                     std::process::Command::new(shell)
-                        .args(["-NoProfile", "-NonInteractive", "-File"])
+                        // Windows blocks scripts by default, also on a fresh install.
+                        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
                         .arg(script)
                         .arg("-Microphone")
                         .arg(selected)
@@ -1309,6 +1367,8 @@ impl Studio {
                                 Some(11) => t("Dateiprüfung fehlgeschlagen. Einrichtung gestoppt.", "File check failed. Setup stopped."),
                                 Some(12) => t("Windows-Bestätigung abgebrochen.", "Windows prompt cancelled."),
                                 Some(14) => t("Mikrofon in Equalizer APO auswählen.", "Select the microphone in Equalizer APO."),
+                                Some(15) => t("Equalizer APO hat eigene Filter. Ergänze in config.txt die Zeile „Include: Fono-Direct.txt“.",
+                                    "Equalizer APO has its own filters. Add the line “Include: Fono-Direct.txt” to config.txt."),
                                 _ => t("Einrichtung fehlgeschlagen. Anleitung im Fono-Ordner öffnen.", "Setup failed. Open the guide in the Fono folder."),
                             }
                             .into(),

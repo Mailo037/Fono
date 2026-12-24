@@ -14,12 +14,12 @@ if (!(Test-Path -LiteralPath $src)) {$src=Join-Path $root 'target\effect-check\F
 $dest='C:\Program Files\EqualizerAPO\VSTPlugins\FonoDirect-' + $Hash.Substring(0,8) + '.dll'
 $dir='C:\ProgramData\FonoAudio'
 if ($Hash -notmatch '^[0-9A-F]{64}$' -or $Hash -ne (Get-FileHash -LiteralPath $src).Hash) {throw 'Plug-in changed'}
-if ($UserSid -notmatch '^S-1-5-21-(\d+-){3}\d+$') {throw 'Invalid Windows user'}
+if ($UserSid -notmatch '^S-1-(5-21|12-1)-(\d+-){3}\d+$') {throw 'Invalid Windows user'}
 if (!(Test-Path -LiteralPath 'C:\Program Files\EqualizerAPO\DeviceSelector.exe')) {throw 'Equalizer APO missing'}
-if (Test-Path -LiteralPath $dest) {throw 'This Fono Direct version is already present'}
 $bus=Join-Path $dir 'clips-v1.dat'
-$update=Test-Path -LiteralPath $dir
-if (!$update) {New-Item -ItemType Directory -Path $dir | Out-Null}
+# An interrupted setup can leave the folder without the buffer.
+$update=Test-Path -LiteralPath $bus
+if (!(Test-Path -LiteralPath $dir)) {New-Item -ItemType Directory -Path $dir | Out-Null}
 if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Invalid data directory'}
 if ($update) {
     # Update: keep the existing shared buffer and its permissions.
@@ -39,10 +39,11 @@ foreach($sid in @('S-1-5-18','S-1-5-32-544','S-1-5-19',$UserSid)){
 }
 Set-Acl -LiteralPath $bus -AclObject $acl
 }
+if ((Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq $Hash) {exit 0}
 $staged=Join-Path $dir 'FonoDirect.tmp'
 if (Test-Path -LiteralPath $staged) {Remove-Item -LiteralPath $staged -Force}
 [IO.File]::Copy($src,$staged,$false)
 if ((Get-FileHash -LiteralPath $staged).Hash -ne $Hash) {throw 'Plug-in copy failed'}
-[IO.File]::Copy($staged,$dest,$false)
+[IO.File]::Copy($staged,$dest,$true)
 if ((Get-FileHash -LiteralPath $dest).Hash -ne $Hash) {throw 'Plug-in copy failed'}
 Remove-Item -LiteralPath $staged

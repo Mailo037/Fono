@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <meta charset="utf-8">
 <style>
 body{margin:6px 8px;color:#ccc;font:12px "Segoe UI",sans-serif;color-scheme:dark}
@@ -18,18 +18,19 @@ option:hover,option:checked{background:#34564c;color:#aff5d9}
 small{display:block;color:#bbb;margin-top:4px;font-size:11px}
 </style>
 <main><label for="query">Clip</label><section>
-<input id="query" placeholder="Clip suchen …" autocomplete="off" role="combobox" aria-controls="choices" aria-expanded="false">
+<input id="query" placeholder="Search clips …" autocomplete="off" role="combobox" aria-controls="choices" aria-expanded="false">
 <select id="choices" aria-label="Clips" size="5" hidden></select>
-<small role="status"></small></section><button title="Neu laden" aria-label="Neu laden">↻</button></main>
+<small role="status"></small></section><button title="Reload" aria-label="Reload">↻</button></main>
 <script>
 const input = document.querySelector('input'), menu = document.querySelector('select');
 const statusText = document.querySelector('small');
-let ws, uuid, action, settings = {}, clips = [], open = false;
+let ws, uuid, action, settings = {}, clips = [], open = false, german = false;
+const t = (de, en) => (german ? de : en);
 function send(event,payload) {
   if (ws?.readyState === 1) ws.send(JSON.stringify({event,context:uuid,action,payload}));
 }
 function refresh() {
-  statusText.textContent = 'Lade Clips …';
+  statusText.textContent = t('Lade Clips …', 'Loading clips …');
   send('sendToPlugin',{request:'clips'});
 }
 function selected() {
@@ -43,8 +44,8 @@ function render() {
   menu.size = Math.min(5,Math.max(2,matches.length));
   menu.hidden = !open || !matches.length;
   input.setAttribute('aria-expanded',String(!menu.hidden));
-  statusText.textContent = !clips.length ? 'Keine Clips im Soundboard' : !matches.length ? 'Keine Treffer' :
-    !open && settings.clipKey && !selected() ? 'Clip fehlt im Soundboard' : '';
+  statusText.textContent = !clips.length ? t('Keine Clips im Soundboard', 'No clips on the soundboard') : !matches.length ? t('Keine Treffer', 'No matches') :
+    !open && settings.clipKey && !selected() ? t('Clip fehlt im Soundboard', 'Clip is missing on the soundboard') : '';
 }
 function closeList() { open=false; render(); }
 function choose(key) {
@@ -74,6 +75,14 @@ document.querySelector('section').onfocusout = e => {
 document.querySelector('button').onclick = () => input.focus();
 window.connectElgatoStreamDeckSocket = (port,id,event,info,actionInfo) => {
   const data = JSON.parse(actionInfo);
+  german = String(JSON.parse(info).application?.language || '').startsWith('de');
+  if (german) {
+    const reload = document.querySelector('button');
+    document.documentElement.lang = 'de';
+    input.placeholder = 'Clip suchen …';
+    reload.title = 'Neu laden';
+    reload.setAttribute('aria-label', 'Neu laden');
+  }
   settings = data.payload.settings || {};
   action = data.action;
   uuid = id;
@@ -85,7 +94,7 @@ window.connectElgatoStreamDeckSocket = (port,id,event,info,actionInfo) => {
     if (m.event !== 'sendToPropertyInspector') return;
     clips = m.payload.clips || [];
     render();
-    if (!m.payload.clips) statusText.textContent='Fono starten';
+    if (!m.payload.clips) statusText.textContent=t('Fono starten', 'Start Fono');
     if (settings.clipId && selected()) choose(selected().key);
   };
 };

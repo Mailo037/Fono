@@ -10,6 +10,7 @@ mod data;
 mod discord;
 mod edit;
 mod engine;
+mod film;
 mod hotkeys;
 mod icons;
 mod lang;

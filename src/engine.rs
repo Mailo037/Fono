@@ -856,11 +856,11 @@ mod tests {
             }
             drop(engine);
             sleep(Duration::from_millis(80));
-            ensure!(!mapping.page().connected(), "Effekt nach Stopp noch aktiv");
+            ensure!(!mapping.page().connected(), "Effect still active after stop");
         }
         ensure!(
             failures.is_empty() && count > 0,
-            "Ohne Rückmeldung: {failures:?}"
+            "No response: {failures:?}"
         );
         Ok(())
     }
@@ -871,11 +871,11 @@ mod tests {
         use std::{f32::consts::TAU, sync::atomic::AtomicU32, thread::sleep, time::Duration};
         ensure!(
             std::env::var("FONO_VERIFY_CLIPS").as_deref() == Ok("1"),
-            "FONO_VERIFY_CLIPS=1 erforderlich."
+            "FONO_VERIFY_CLIPS=1 required."
         );
         let devices = Devices::scan(&WindowsCables)?;
         let mapping = Mapping::open(bus::PATH)?;
-        ensure!(!mapping.page().connected(), "Fono Direct läuft bereits.");
+        ensure!(!mapping.page().connected(), "Fono Direct is already running.");
         let mut verified = 0;
         let mut missing = Vec::new();
         for mic in devices.selectable_mics(true) {
@@ -954,7 +954,7 @@ mod tests {
             for _ in 0..6 {
                 if another_capture_client(&mic.id)? {
                     engine.controls.stop();
-                    bail!("Gerät jetzt belegt.");
+                    bail!("Device is in use now.");
                 }
                 if f32::from_bits(magnitude.load(Relaxed)) > 0.0015f32.max(before * 2.) {
                     good += 1;
@@ -978,7 +978,7 @@ mod tests {
         }
         ensure!(
             verified > 0 && missing.is_empty(),
-            "Nicht bestätigt: {missing:?}"
+            "Not confirmed: {missing:?}"
         );
         Ok(())
     }

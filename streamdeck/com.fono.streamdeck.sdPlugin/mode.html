@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <meta charset="utf-8">
 <style>
 body{margin:6px 8px;color:#ccc;font:12px "Segoe UI",sans-serif;color-scheme:dark}
@@ -10,16 +10,16 @@ select:focus{box-shadow:inset 0 0 0 1px #85e1bd}
 small{grid-column:2;color:#bbb;font-size:11px}
 </style>
 <main>
-<label for="mode">Taste</label>
+<label for="mode">Key</label>
 <select id="mode"></select>
-<small>Die Taste zeigt immer, was Fono gerade macht.</small>
+<small>The key always shows what Fono is doing.</small>
 </main>
 <script>
 const select = document.querySelector('select');
 const names = {
-  mix: ['Umschalten', 'Nur starten', 'Nur stoppen'],
-  mute: ['Umschalten', 'Nur stumm', 'Nur einschalten'],
-  monitor: ['Umschalten', 'Nur an', 'Nur aus'],
+  mix: ['Toggle', 'Start only', 'Stop only'],
+  mute: ['Toggle', 'Mute only', 'Unmute only'],
+  monitor: ['Toggle', 'On only', 'Off only'],
 };
 let ws, uuid, action, settings = {};
 function fill(kind) {
@@ -36,12 +36,13 @@ window.connectElgatoStreamDeckSocket = (port, id, event, info, actionInfo) => {
   settings = data.payload.settings || {};
   action = data.action;
   uuid = id;
-  if (!String(JSON.parse(info).application?.language || 'de').startsWith('de')) {
-    names.mix = ['Toggle', 'Start only', 'Stop only'];
-    names.mute = ['Toggle', 'Mute only', 'Unmute only'];
-    names.monitor = ['Toggle', 'On only', 'Off only'];
-    document.querySelector('label').textContent = 'Key';
-    document.querySelector('small').textContent = 'The key always shows what Fono is doing.';
+  if (String(JSON.parse(info).application?.language || '').startsWith('de')) {
+    document.documentElement.lang = 'de';
+    names.mix = ['Umschalten', 'Nur starten', 'Nur stoppen'];
+    names.mute = ['Umschalten', 'Nur stumm', 'Nur einschalten'];
+    names.monitor = ['Umschalten', 'Nur an', 'Nur aus'];
+    document.querySelector('label').textContent = 'Taste';
+    document.querySelector('small').textContent = 'Die Taste zeigt immer, was Fono gerade macht.';
   }
   fill(action.split('.').pop());
   ws = new WebSocket('ws://127.0.0.1:' + port);

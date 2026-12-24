@@ -5,14 +5,14 @@ This guide is for people who release a version. Users can read [Setup](SETUP.md)
 ## 1. Prepare the version
 
 - Choose a new stable version `X.Y.Z`. Update `version` in [Cargo.toml](Cargo.toml) and the entry for the `fono` package in [Cargo.lock](Cargo.lock). Check that there are no unintended dependency changes.
-- Write down the visible changes, known limits and any steps needed after the update. If `src/bus.rs`, `src/voice.rs` or `Direct/plugin.rs` changed, mention **Update** for the microphone effect.
+- Write down the visible changes, known limits and any steps needed after the update in [CHANGELOG.md](CHANGELOG.md), in English. Use the same text for the release notes. If `src/bus.rs`, `src/voice.rs` or `Direct/plugin.rs` changed, mention **Update** for the microphone effect.
 - Close Fono and run `.\build.ps1 -Test`. For a local trial run with Inno Setup 6, use `.\build.ps1 -Installer -Test`. The files end up in `dist\`. See [Development](docs/DEVELOPMENT.md).
 - Build the Stream-Deck plugin with `.\build.ps1 -Plugin`. This creates `dist\Fono-X.Y.Z.streamDeckPlugin` alongside the installer.
 - Check the intended commit on `main` and the result of [Windows CI](.github/workflows/ci.yml). Do not include user profiles, audio files, logs or private screenshots in the release.
 
 ## 2. Build the package
 
-Open [Actions → Windows-Installer vorbereiten](https://github.com/Mailo037/Fono/actions/workflows/installer.yml) and choose **Run workflow**.
+Open [Actions → Prepare Windows installer](https://github.com/Mailo037/Fono/actions/workflows/installer.yml) and choose **Run workflow**.
 
 | Input | Value |
 | --- | --- |
