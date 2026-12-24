@@ -1,6 +1,29 @@
 # Develop Fono
 
-You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SDK and, for the installer, Inno Setup 6. The local Rust toolchain is in `target/rustup`. Close Fono before starting the preview: right-click its icon in the notification area and choose **Quit**, because **X** only hides the window. The preview uses the same profile as the installed app.
+## Build and test on GitHub
+
+The maintainer's computers only hold the source code. GitHub builds and tests. You need Git and the GitHub CLI (`gh`).
+
+Every push to `main` starts Windows CI. Show the last runs, and the errors of a failed one:
+
+```powershell
+gh run list --workflow ci.yml --limit 3
+gh run view RUN_ID --log-failed
+```
+
+To try the app, wait until Windows CI is green for the latest commit, then build the installer. Use the version from `Cargo.toml`. This publishes nothing.
+
+```powershell
+gh workflow run installer.yml --ref main -f version=X.Y.Z
+gh run list --workflow installer.yml --limit 1
+gh run download RUN_ID --name fono-windows --dir dist
+```
+
+The installer replaces the installed Fono and keeps the profile.
+
+## Build on your own computer
+
+This is for other contributors. You need PowerShell 7, Rustup, the Visual Studio C++ Build Tools, the Windows SDK and, for the installer, Inno Setup 6. The local Rust toolchain is in `target/rustup`. Close Fono before starting the preview: right-click its icon in the notification area and choose **Quit**, because **X** only hides the window. The preview uses the same profile as the installed app.
 
 ```powershell
 .\build.ps1 -Test

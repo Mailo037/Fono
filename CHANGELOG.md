@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Default output:** Under **Settings → Headphones**, Fono can always play on the output Windows uses and changes along with it. A virtual cable is never used for this.
+
 ## 0.4.1 – 2026-12-24
 
 - **Microphone setup works on every Windows:** **Set up** stopped at once on a fresh Windows, because Windows blocks scripts by default. Fono now starts its own setup regardless of that setting.

@@ -10,6 +10,7 @@
 /target/
 /streamdeck/**/node_modules/
 /preview/
+/previews/
 *.log
 /Fono.exe
 /fono.json
