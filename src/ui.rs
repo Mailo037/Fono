@@ -12,6 +12,7 @@ use crate::{
     lang::t,
     market::{self, Sound, Source},
     routing::{DEFAULT_OUTPUT, Devices, Dropout, Group, Origin, Playback, Route, Settings, WindowsCables},
+    taskbar::{self, Taskbar},
     theme::*,
     tray::{self, Tray},
 };
@@ -505,6 +506,7 @@ pub struct Studio {
     /// What Windows starts at sign-in, as of opening the settings.
     autostart: autostart::State,
     tray: Option<Tray>,
+    taskbar: Option<Taskbar>,
 }
 
 /// Where a setting can be found.
@@ -748,6 +750,7 @@ impl Studio {
             film: None,
             autostart: autostart::state(),
             tray,
+            taskbar: None,
         };
         studio.bind_saved();
         // Development aid: open a panel at start, e.g. FONO_PANEL=filters.
@@ -806,7 +809,45 @@ impl Studio {
                 }
             }).detach();
         }
+        if let Some((bar, events)) = native(window).and_then(Taskbar::new) {
+            studio.taskbar = Some(bar);
+            studio.update_taskbar();
+            // A minimized window can still change through Discord or Stream Deck.
+            cx.observe_self(|s, _| s.update_taskbar()).detach();
+            cx.spawn(async move |this, cx| {
+                while let Ok(event) = events.recv().await {
+                    if this.update(cx, |s, cx| s.taskbar_event(event, cx)).is_err() {
+                        break;
+                    }
+                }
+            }).detach();
+        }
         studio
+    }
+
+    fn taskbar_event(&mut self, event: taskbar::Event, cx: &mut Context<Self>) {
+        use taskbar::Event;
+        match event {
+            Event::Mute => self.set_mute(!self.muted),
+            Event::Monitor => self.set_monitor(!self.monitor && !self.waiting.monitor, cx),
+            Event::Mix => self.set_mix(!self.live() && !self.waiting.mix, cx),
+            Event::StopClips => self.stop_clips(),
+            Event::Created | Event::Appearance => {
+                if let Some(bar) = &mut self.taskbar {
+                    bar.refresh(event);
+                }
+                self.update_taskbar();
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn update_taskbar(&mut self) {
+        let mix = self.live() || self.waiting.mix;
+        if let Some(bar) = &mut self.taskbar {
+            bar.update(self.muted, self.monitor || self.waiting.monitor, mix);
+        }
     }
 
     /// Whether closing the window ends Fono. Otherwise it only hides.

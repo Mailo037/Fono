@@ -19,13 +19,16 @@ macro_rules! glyphs {
         #[derive(Clone,Copy)]
         pub enum Glyph { $($name),+ }
 
-        pub fn icon(glyph:Glyph, side:f32, color:u32) -> gpui::Svg {
-            let data = match glyph {
+        pub fn svg_data(glyph: Glyph) -> &'static str {
+            match glyph {
                 $(Glyph::$name => concat!(
                     r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="black" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"#,
                     $body, "</svg>"),)+
-            };
-            svg().data(data.as_bytes()).size(px(side)).flex_none().text_color(rgb(color))
+            }
+        }
+
+        pub fn icon(glyph: Glyph, side: f32, color: u32) -> gpui::Svg {
+            svg().data(svg_data(glyph).as_bytes()).size(px(side)).flex_none().text_color(rgb(color))
         }
     };
 }
@@ -55,6 +58,7 @@ glyphs! {
     Mic = r#"<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/>"#,
     Mute = r#"<path d="M3 3l18 18M5 11a7 7 0 0 0 11.6 5.3M12 18v4M9 22h6M19 11l-.2 1.8M9 9v3a3 3 0 0 0 4 2.8L9 9ZM9 4a3 3 0 0 1 6 1v5" fill="black"/>"#,
     Headphones = r#"<path d="M3 15v-3a9 9 0 1 1 18 0v3"/><rect x="3" y="12" width="5" height="8" rx="2"/><rect x="16" y="12" width="5" height="8" rx="2"/>"#,
+    HeadphonesOff = r#"<path d="M3 3l18 18M3 15v-3a9 9 0 0 1 1.5-5M8 4a9 9 0 0 1 13 8v4M16 12h3a2 2 0 0 1 2 2"/><rect x="3" y="12" width="5" height="8" rx="2"/>"#,
     Headset = r#"<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="12.5" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="12.5" width="4.5" height="6.5" rx="2"/><path d="M19 19c0 1.8-1.5 2.5-3.5 2.5H13"/>"#,
     Webcam = r#"<circle cx="12" cy="10" r="7.5"/><circle cx="12" cy="10" r="2.8"/><path d="M8.5 17l-2 4h11l-2-4"/>"#,
     Display = r#"<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M12 16.5V20M8 20.5h8"/>"#,

@@ -101,7 +101,7 @@ pub fn show(hwnd: HWND) {
 }
 
 /// Copies text into a fixed, zero-terminated field.
-fn copy(field: &mut [u16], text: &str) {
+pub(crate) fn copy(field: &mut [u16], text: &str) {
     let mut at = 0;
     for c in text.chars() {
         if at + c.len_utf16() >= field.len() {

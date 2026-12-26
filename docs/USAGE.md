@@ -95,4 +95,6 @@ The device buttons on the desk open the matching page.
 
 **X** closes only the window. Fono keeps running in the notification area next to the clock, possibly behind the **^** arrow: the mix, Monitor, soundboard shortcuts, Discord auto and Stream Deck keep working. Click the icon or start Fono again to bring the window back. To quit, right-click the icon and choose **Quit**. If **X** should quit Fono, turn off **Keep running when closed** under **Settings → General**.
 
+Hover over Fono in the Windows taskbar. Below the preview, click the microphone to mute your voice in the mix or the headphones to hear yourself. A slash means that switch is off. Click the power symbol to start the mix or the waveform to stop it. The square stops all clips.
+
 Fono stores devices, levels, switches, shortcuts and file paths in `%LOCALAPPDATA%\Fono\fono.json` and keeps a copy in `fono.backup.json`. If the settings are damaged, Fono loads the copy and keeps the damaged file as `fono.damaged-1.json`. Downloads are next to it in `Clips`. If you had started the mix manually or turned on Monitor, they can open the microphone again on the next launch. Single sounds never start by themselves. Fono does not record a microphone track.

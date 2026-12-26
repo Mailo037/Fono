@@ -17,6 +17,7 @@ mod lang;
 mod market;
 mod mix;
 mod routing;
+mod taskbar;
 mod theme;
 mod tray;
 mod ui;

@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 – 2026-12-26
 
+- **Taskbar controls:** Hover over Fono in the Windows taskbar to mute your microphone, switch Monitor or the mix on and off, or stop all clips.
 - **Default output:** Under **Settings → Headphones**, Fono can always play on the output Windows uses and changes along with it. A virtual cable is never used for this.
 
 ## 0.4.1 – 2026-12-24
